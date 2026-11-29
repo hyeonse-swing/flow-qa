@@ -24,6 +24,56 @@ try {
   ui = await startUIServer({ workspace, port: 0 });
   browser = await chromium.launch({ headless: true });
   const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, locale: 'ko-KR', colorScheme: 'light' });
+  const stateUrl = `${ui.url}/api/state`;
+  const originalState = await (await fetch(stateUrl)).json();
+  for (const mode of ['late-success', 'late-failure', 'early-failure', 'newer-poll']) {
+    const probe = await context.newPage();
+    const { promise: captured, resolve: capture } = Promise.withResolvers();
+    const { promise: released, resolve: release } = Promise.withResolvers();
+    const { promise: newerReady, resolve: releaseNewer } = Promise.withResolvers();
+    try {
+      await probe.addInitScript(() => {
+        const setInterval = window.setInterval.bind(window);
+        window.setInterval = (callback, ms, ...args) => {
+          if (ms !== 2000) return setInterval(callback, ms, ...args);
+          window.refreshForTest = callback;
+          return 0;
+        };
+      });
+      await probe.goto(ui.url);
+      await probe.getByText('Local server connected', { exact: true }).waitFor();
+      await probe.locator('[data-view="settings"]').click();
+      let hold = true;
+      await probe.route(stateUrl, async route => {
+        if (!hold) {
+          if (mode === 'early-failure') await newerReady;
+          const targets = [...originalState.targets, { ...originalState.targets[0], name: mode }];
+          return route.fulfill({ json: { ...originalState, targets } });
+        }
+        hold = false;
+        capture();
+        await released;
+        const headers = { 'x-test-refresh': 'older' };
+        if (mode.endsWith('failure')) return route.fulfill({ headers, status: 503, json: { error: 'Obsolete refresh failed.' } });
+        return route.fulfill({ headers, json: originalState });
+      });
+      await probe.locator('#reconnect-btn').click();
+      await captured;
+      if (mode === 'newer-poll') await probe.evaluate(() => window.refreshForTest());
+      else await probe.locator('#reconnect-btn').click();
+      const target = probe.locator('#target-list').getByText(mode, { exact: true });
+      if (mode !== 'early-failure') await target.waitFor();
+      const older = probe.waitForResponse(response => response.headers()['x-test-refresh'] === 'older');
+      release();
+      await (await older).finished();
+      await probe.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      releaseNewer();
+      await target.waitFor();
+      assert.equal(await target.count(), 1);
+      assert.equal(await probe.locator('#connection-label').textContent(), 'Local server connected');
+      assert.doesNotMatch(await probe.locator('#notice').textContent(), /Obsolete refresh failed/);
+    } finally { release(); releaseNewer(); await probe.close(); }
+  }
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
