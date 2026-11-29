@@ -272,6 +272,33 @@ test('UI script preview matches the selected Android Settings execution path', a
   } finally { await app.close(); }
 });
 
+test('a valid large suite can be listed and reopened after saving', async () => {
+  const app = await fixture();
+  try {
+    const steps: Suite['cases'][number]['steps'] = [
+      ...Array.from({ length: 99 }, () => ({ type: 'open' as const, path: '/' })),
+      { type: 'assertVisible', locator: { by: 'role', value: 'heading' }, visible: true },
+    ];
+    const suite: Suite = {
+      schemaVersion: 'flow-qa/suite-1', id: 'large-save', title: 'Large suite',
+      requirements: [{ id: 'R1', text: 'Heading is visible.' }],
+      cases: Array.from({ length: 88 }, (_, index) => ({
+        id: `TC${index + 1}`, title: `Scenario ${index + 1}`, requirementIds: ['R1'],
+        preconditions: [], questions: [], steps,
+      })),
+    };
+    assert.ok(Buffer.byteLength(JSON.stringify({ suite })) < 256 * 1024);
+    assert.ok(Buffer.byteLength(JSON.stringify(suite, null, 2)) > 512 * 1024);
+    const saved = await post(app.server, app.token, '/api/save', { suite });
+    assert.equal(saved.status, 200);
+    const { file } = await saved.json() as { file: string };
+    const reopened = await fetch(`${app.server.url}/api/suite?file=${encodeURIComponent(file)}`);
+    assert.equal(reopened.status, 200);
+    assert.deepEqual((await reopened.json() as { suite: Suite }).suite, suite);
+    assert.ok((await state(app.server)).suites.some(item => item.file === file && item.caseCount === 88));
+  } finally { await app.close(); }
+});
+
 test('file import verifies external source bytes and prepares an unsaved copy with review questions intact', async () => {
   const app = await fixture();
   try {

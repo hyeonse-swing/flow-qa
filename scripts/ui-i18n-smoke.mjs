@@ -401,7 +401,8 @@ try {
     file: 'flows/imported-demo.md', sha256: createHash('sha256').update(importedFlow).digest('hex'),
   } };
   const upload = async (caseFile, markdown = importedFlow, confirm = false) => {
-    await page.locator('#import-json').setInputFiles({ name: 'cases.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(caseFile)) });
+    const json = typeof caseFile === 'string' ? caseFile : JSON.stringify(caseFile);
+    await page.locator('#import-json').setInputFiles({ name: 'cases.json', mimeType: 'application/json', buffer: Buffer.from(json) });
     await page.locator('#import-markdown').setInputFiles(markdown === null ? [] : { name: 'source.md', mimeType: 'text/markdown', buffer: Buffer.from(markdown) });
     const response = page.waitForResponse((result) => result.url().endsWith('/api/import') && result.request().method() === 'POST');
     const importSelected = async () => {
@@ -459,7 +460,8 @@ try {
   assert.equal(await page.locator('#flow-download').textContent(), '원본 Markdown 다운로드');
   assert.match(await page.locator('[data-i18n="scenario.importHint"]').textContent(), /TC JSON 1개/);
   await page.locator('#language-select').selectOption('en');
-  assert.equal((await upload(JSON.parse(exportedJson.text), exportedFlow.text)).status(), 200, 'Downloaded files can be imported together again.');
+  const formattedDownload = exportedJson.text.padEnd(300 * 1024, ' ');
+  assert.equal((await upload(formattedDownload, exportedFlow.text)).status(), 200, 'Formatting bytes do not count toward the parsed import request.');
   await page.waitForFunction(() => document.querySelector('#draft-source').textContent.includes('imported copy'));
   assert.deepEqual(JSON.parse(await page.locator('#suite-editor').inputValue()).cases, savedCopy.cases);
   assert.equal(await page.locator('#review-checkbox').isChecked(), false);
