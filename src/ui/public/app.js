@@ -5,6 +5,9 @@
   const t = i18n.t;
   const names = { scenario: 'nav.scenario', library: 'nav.library', history: 'nav.history', settings: 'nav.settings' };
   const defaultReportFilter = () => ({ search: '', status: 'all', sort: 'recorded', repeatedOnly: false });
+  let refreshRequest = 0;
+  let appliedRefreshRequest = 0;
+  let pendingSettingsRefresh = 0;
   const app = { state: null, connected: false, displayTargets: [], draft: null, selectedCaseIds: new Set(), script: '', neutralScript: '', scriptRevision: 0, savedFile: '', savedHash: '', origin: 'none', sourceFlow: '', boundSource: null, stale: false, dirty: false, busy: false, planning: false, planRequest: 0, stopping: false, report: null, reportParent: null, reportMarkdown: '', selectedRun: '', reportRequest: 0, reportLoading: false, reportFilter: defaultReportFilter(), rerunOrigin: null, rerunTargetMismatch: false, navigationVersion: 0, comparison: null, comparisonRequest: 0, comparisonBusy: false, comparisonStatus: 'comparison.selectBoth', comparisonPins: { baseline: null, current: null }, comparisonSelectionGeneration: 0, comparisonValidation: null, history: { runs: [], nextCursor: null, pagesLoaded: 0, loaded: false, loading: false, request: 0, debounce: null, kind: null, error: null, updatesAvailable: false, pendingRecentUpdate: false, parentRunId: '' }, view: 'scenario' };
 
   function el(tag, className, value) {
@@ -627,15 +630,29 @@
     readiness();
   }
   async function refresh(full = false) {
-    const previousActive = app.state?.active;
+    const request = ++refreshRequest;
+    if (full) pendingSettingsRefresh = request;
     let state;
-    try { state = await api('/api/state'); } catch (error) { app.connected = false; renderActive(); throw error; }
+    try { state = await api('/api/state'); }
+    catch (error) {
+      if (request !== refreshRequest) return;
+      appliedRefreshRequest = request;
+      app.connected = false;
+      renderActive();
+      throw error;
+    }
+    if (request < appliedRefreshRequest) return;
+    appliedRefreshRequest = request;
+    const previousActive = app.state?.active;
     const initialize = !app.state;
     const libraryChanged = JSON.stringify(app.state?.suites) !== JSON.stringify(state.suites);
     const historyChanged = JSON.stringify(app.state?.runs) !== JSON.stringify(state.runs);
     app.state = state; app.connected = true;
     renderActive(); if (libraryChanged) renderLibrary(); if (historyChanged) { recentRunsChanged(); renderComparisonOptions(); }
-    if (full || initialize) { targetOptions(); modelForms(); }
+    // A newer poll can satisfy the pending settings refresh.
+    const refreshSettings = pendingSettingsRefresh !== 0 && request >= pendingSettingsRefresh;
+    if (refreshSettings) pendingSettingsRefresh = 0;
+    if (refreshSettings || initialize) { targetOptions(); modelForms(); }
     if (previousActive?.kind === 'run' && !state.active) { if (state.lastError) notice(state.lastError, true); else noticeKey('app.runEnded'); }
     if (state.lastError && state.lastError !== app.lastError) { app.lastError = state.lastError; notice(state.lastError, true); }
     await validateComparisonSelection(state);
