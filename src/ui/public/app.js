@@ -680,7 +680,7 @@
       const jsonFiles = files.filter((file) => file.name.toLowerCase().endsWith('.json'));
       const markdownFiles = files.filter((file) => file.name.toLowerCase().endsWith('.md'));
       if (files.length > 2 || jsonFiles.length !== 1 || markdownFiles.length > 1 || jsonFiles.length + markdownFiles.length !== files.length) throw localizedError('app.importSelection');
-      if (jsonFiles[0].size > 256 * 1024 || (markdownFiles[0] && markdownFiles[0].size > 128 * 1024)) throw localizedError('app.importTooLarge');
+      if (jsonFiles[0].size > 1024 * 1024 || (markdownFiles[0] && markdownFiles[0].size > 128 * 1024)) throw localizedError('app.importTooLarge');
       let suite;
       try { suite = JSON.parse(await jsonFiles[0].text()); } catch { throw localizedError('app.invalidJson'); }
       const flow = markdownFiles[0] ? await markdownFiles[0].text() : undefined;

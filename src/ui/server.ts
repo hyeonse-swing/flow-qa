@@ -21,7 +21,7 @@ import { CONFIG_FILE, sha256, withConfigLock } from '../workspace.ts';
 const MAX_BODY = 256 * 1024;
 const MAX_FLOW = 128 * 1024;
 const MAX_CONFIG = 256 * 1024;
-const MAX_SUITE = 512 * 1024;
+const MAX_SUITE = 1024 * 1024; // Includes indentation added when saving validated request data.
 const MAX_REPORT = MAX_SAVED_REPORT_BYTES;
 const MAX_STATIC = 4 * 1024 * 1024;
 const PLAN_TIMEOUT_MS = 65_000;
@@ -682,19 +682,22 @@ export async function startUIServer(options: UIServerOptions): Promise<UIServerH
       const result = await mutation(async () => {
         const { suite: inputSuite, flow } = parse(z.object({ suite: suiteSchema, flow: z.string().min(1).optional() }).strict(), body);
         if (flow !== undefined && Buffer.byteLength(flow) > MAX_FLOW) throw new HTTPError(413, 'The flow is too large.');
-        if (flow === undefined) await readSource(inputSuite, true);
+        const source = flow === undefined ? undefined : { file: `${inputSuite.id}-${randomUUID()}.md`, flow };
+        if (!source) await readSource(inputSuite, true);
+        const suite = source
+          ? suiteSchema.parse({ ...inputSuite, source: { file: `flows/${source.file}`, sha256: sha256(source.flow) } })
+          : inputSuite;
+        const content = `${JSON.stringify(suite, null, 2)}\n`;
+        if (Buffer.byteLength(content) > MAX_SUITE) throw new HTTPError(413, 'The saved case file is too large.');
         const casesRoot = await directory(['cases'], true);
         if (!casesRoot) throw new HTTPError(500, 'Could not prepare the cases directory.');
-        let suite = inputSuite;
-        if (flow !== undefined) {
+        if (source) {
           const flowsRoot = await directory(['flows'], true);
           if (!flowsRoot) throw new HTTPError(500, 'Could not prepare the flows directory.');
-          const flowFile = `${suite.id}-${randomUUID()}.md`;
-          await writeNew(flowsRoot, flowFile, flow);
-          suite = suiteSchema.parse({ ...suite, source: { file: `flows/${flowFile}`, sha256: sha256(flow) } });
+          await writeNew(flowsRoot, source.file, source.flow);
         }
         const file = `${suite.id}-${randomUUID()}.json`;
-        await writeNew(casesRoot, file, `${JSON.stringify(suite, null, 2)}\n`);
+        await writeNew(casesRoot, file, content);
         return { file };
       });
       sendJSON(response, 200, result); return;

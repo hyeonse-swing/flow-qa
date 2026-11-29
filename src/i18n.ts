@@ -54,6 +54,7 @@ const koreanMessages: Record<string, string> = {
   'Invalid source flow path.': '원본 플로우 경로가 올바르지 않습니다.',
   'Only JSON requests are supported.': 'JSON 요청만 사용할 수 있습니다.',
   'The request body is too large.': '요청 본문이 너무 큽니다.',
+  'The saved case file is too large.': '저장할 케이스 파일이 너무 큽니다.',
   'Invalid workspace path.': '작업 공간 경로가 올바르지 않습니다.',
   'Could not read the Flow QA configuration.': 'Flow QA 설정을 읽을 수 없습니다.',
   'Invalid configuration file path.': '설정 파일 경로가 올바르지 않습니다.',
