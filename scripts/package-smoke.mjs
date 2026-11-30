@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdtemp, mkdir, readFile, realpath, rm, stat, utimes, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, readdir, realpath, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { chromium } from 'playwright';
@@ -326,7 +326,22 @@ registerHooks({ resolve(specifier, context, nextResolve) {
   const listedIds = [...firstPage.runs, ...secondPage.runs].map(item => item.runId);
   assert.equal(new Set(listedIds).size, listedIds.length);
   assert.equal(secondPage.nextCursor, null);
-  const evidence = { package: metadata.name, version: metadata.version, source: supplied ? 'npm registry' : 'packed tarball', node: process.version, platform: process.platform, gitRequired: false, commandShim: 'flow-qa', tests: 7, runs: 3, comparison: true, selectiveRun: true, rerunPreparation: 'synthetic failed report to real selected run', fullHistorySearch: true, historyPagination: true, archiveSummary: true, archiveComparison: true, reportExplorer: true, preferenceStorageFailure: true, preferenceStorageRecovery: true, reportAttemptCount: true, reportAttemptTime: true, reportDurationSort: true, reportAttemptSort: true, repeatedAttemptFilter: true, visibleCaseIdDownload: true, reportCopyCaseId: true, clipboardWrites: 'stubbed', filteredReportExportComplete: true, status: report.status, modelCalls: 0, verifiedAt: new Date().toISOString() };
+  const installedRuns = path.join(consumer, '.flowqa/ui-demo-en/.flowqa/runs');
+  const priorRuns = new Set(await readdir(installedRuns));
+  const originalPath = `.flowqa/runs/${failedFixture.runId}`;
+  const cliRerun = cli('rerun', originalPath, '--workspace', '.flowqa/ui-demo-en');
+  assert.match(cliRerun, /Selected rerun: 1\/3 cases/);
+  const newRuns = (await readdir(installedRuns)).filter(id => !priorRuns.has(id) && /^[a-f0-9-]{36}$/.test(id));
+  assert.equal(newRuns.length, 1);
+  const cliChild = JSON.parse(await readFile(path.join(installedRuns, newRuns[0], 'qa-report.json'), 'utf8'));
+  assert.equal(cliChild.parentRunId, failedFixture.runId);
+  assert.deepEqual(cliChild.selection, { caseIds: ['TC-002'], totalCases: 3 });
+  assert.deepEqual(cliChild.cases.map(item => [item.id, item.status]), [['TC-002', 'passed']]);
+  assert.match(cli('reruns', originalPath, '--workspace', '.flowqa/ui-demo-en'), new RegExp(newRuns[0]));
+  assert.match(cli('compare', originalPath, `.flowqa/runs/${newRuns[0]}`, '--workspace', '.flowqa/ui-demo-en'), /omitted cases were not evaluated/);
+  assert.match(cli('rerun', `.flowqa/runs/${newRuns[0]}`, '--workspace', '.flowqa/ui-demo-en'), /No failed or errored cases/);
+  assert.equal((await readdir(installedRuns)).length, priorRuns.size + 1);
+  const evidence = { package: metadata.name, version: metadata.version, source: supplied ? 'npm registry' : 'packed tarball', node: process.version, platform: process.platform, gitRequired: false, commandShim: 'flow-qa', tests: 7, runs: 4, comparison: true, selectiveRun: true, rerunPreparation: 'synthetic failed report to real selected run', cliRerunLinked: true, fullHistorySearch: true, historyPagination: true, archiveSummary: true, archiveComparison: true, reportExplorer: true, preferenceStorageFailure: true, preferenceStorageRecovery: true, reportAttemptCount: true, reportAttemptTime: true, reportDurationSort: true, reportAttemptSort: true, repeatedAttemptFilter: true, visibleCaseIdDownload: true, reportCopyCaseId: true, clipboardWrites: 'stubbed', filteredReportExportComplete: true, status: report.status, modelCalls: 0, verifiedAt: new Date().toISOString() };
   await writeFile(path.join(artifacts, supplied ? 'registry-smoke.json' : 'tarball-smoke.json'), JSON.stringify(evidence, null, 2) + '\n');
   console.log(JSON.stringify(evidence, null, 2));
 } finally {

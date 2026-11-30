@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { playwrightInstallInvocation } from '../src/cli.ts';
 import { failureReport, normalizeReport1 } from '../src/report.ts';
+import { readSuite, sha256 } from '../src/workspace.ts';
 import type { Suite } from '../src/schema.ts';
 
 const exec = promisify(execFile);
@@ -78,6 +79,58 @@ test('reruns lists only direct saved children in UI history order and prints reu
   } finally {
     await rm(workspace, { recursive: true, force: true });
   }
+});
+
+test('CLI rerun validates saved inputs without starting an unsafe run', async () => {
+  const workspace = await mkdtemp(join(tmpdir(), 'flow-qa-cli-rerun-'));
+  const qa = (...args: string[]) => exec(process.execPath, [bin, ...args, '--workspace', workspace, '--lang', 'en']);
+  const runsRoot = join(workspace, '.flowqa', 'runs');
+  try {
+    await qa('init');
+    const suiteFile = join(workspace, 'cases/task-flow.json');
+    const suite = await readSuite(suiteFile);
+    const originalId = randomUUID();
+    const report = failureReport({ suite, runId: originalId,
+      suiteHash: sha256(`${JSON.stringify(suite, null, 2)}\n`),
+      target: { name: 'demo', url: 'http://127.0.0.1:4178' },
+      startedAt: new Date().toISOString(), finishedAt: new Date().toISOString(), blockedReasons: new Map(),
+    }, 'failed', 'One case failed');
+    report.cases[0]!.status = 'passed';
+    report.cases[1]!.status = 'failed';
+    report.cases[2]!.status = 'passed';
+    const save = async (id: string, value: typeof report) => {
+      const folder = join(runsRoot, id);
+      await mkdir(folder, { recursive: true });
+      await writeFile(join(folder, 'qa-report.json'), JSON.stringify(value));
+    };
+    await save(originalId, report);
+    const passedId = randomUUID();
+    await save(passedId, { ...report, runId: passedId, status: 'passed', errors: [],
+      cases: report.cases.map((item) => ({ ...item, status: 'passed' })) });
+    const before = (await readdir(runsRoot)).length;
+    assert.match((await qa('rerun', `.flowqa/runs/${passedId}`)).stdout, /No failed or errored cases/);
+    await assert.rejects(qa('rerun', `.flowqa/runs/${originalId}`, '--target', 'demo'), /accepts one run directory/);
+    await assert.rejects(qa('rerun', `.flowqa/runs/${originalId}`, '--model', 'ignored'), /accepts one run directory/);
+
+    await qa('connect', 'demo', '--url', 'http://127.0.0.1:41999');
+    await assert.rejects(qa('rerun', `.flowqa/runs/${originalId}`), /selected target changed/);
+    await qa('connect', 'demo', '--url', 'http://127.0.0.1:4178');
+    const originalSuite = await readFile(suiteFile, 'utf8');
+    suite.cases[1]!.title = 'Changed case';
+    await writeFile(suiteFile, `${JSON.stringify(suite, null, 2)}\n`);
+    await assert.rejects(qa('rerun', `.flowqa/runs/${originalId}`), /saved case file changed/);
+    await writeFile(suiteFile, originalSuite);
+    const flowFile = join(workspace, 'flows/task-flow.md');
+    const originalFlow = await readFile(flowFile, 'utf8');
+    await writeFile(flowFile, `${originalFlow}Changed`);
+    await assert.rejects(qa('rerun', `.flowqa/runs/${originalId}`), /source flow changed/);
+    await writeFile(flowFile, originalFlow);
+
+    const linkedId = randomUUID();
+    await symlink(join(runsRoot, originalId), join(runsRoot, linkedId));
+    await assert.rejects(qa('rerun', `.flowqa/runs/${linkedId}`), /Choose a saved run/);
+    assert.equal((await readdir(runsRoot)).length, before + 1, 'No failed preflight created a run.');
+  } finally { await rm(workspace, { recursive: true, force: true }); }
 });
 
 test('simultaneous CLI target and model saves keep every successful change', async () => {
