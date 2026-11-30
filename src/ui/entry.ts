@@ -34,8 +34,9 @@ async function start(args: string[], locale: Locale): Promise<void> {
   const port = Number(values.port ?? 4310);
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new StartupError(localized(locale, 'Port must be an integer from 0 to 65535. Example: flow-qa ui --port 4311', '포트는 0~65535 사이 정수여야 합니다. 예: flow-qa ui --port 4311'));
   if (values.demo && values.workspace) throw new StartupError(localized(locale, '--demo and --workspace cannot be used together.', '--demo와 --workspace는 함께 사용할 수 없습니다.'));
+  const requestedWorkspace = resolve(values.workspace ?? '.');
   let workspace: string;
-  try { workspace = await realpath(resolve(values.workspace ?? '.')); }
+  try { workspace = await realpath(requestedWorkspace); }
   catch { throw new StartupError(localized(locale, 'Workspace directory not found. Run flow-qa init /path/to/my-qa first, then pass --workspace.', '작업 공간 디렉터리를 찾을 수 없습니다. 먼저 flow-qa init /path/to/my-qa로 준비한 뒤 --workspace로 지정하세요.')); }
   let demo: Awaited<ReturnType<typeof startDemo>> | undefined;
   let ui: Awaited<ReturnType<typeof startUIServer>> | undefined;
@@ -61,7 +62,7 @@ async function start(args: string[], locale: Locale): Promise<void> {
         throw error;
       }
     }
-    ui = await startUIServer({ workspace, port });
+    ui = await startUIServer({ workspace, port, ...(values.demo ? {} : { workspaceAlias: requestedWorkspace }) });
     console.log(localized(locale, `Flow QA: ${ui.url}\nWorkspace: ${workspace}`, `Flow QA: ${ui.url}\n작업 공간: ${workspace}`));
     if (demo) console.log(localized(locale, `Local demo app: ${demo.url}\nOpen the example in the case library, review it, then run it in a real browser. No model call is made.`, `로컬 데모 앱: ${demo.url}\n케이스 보관함에서 예제를 열고 검토한 뒤 실제 브라우저로 실행하세요. 모델 호출은 없습니다.`));
     const shutdown = async () => {

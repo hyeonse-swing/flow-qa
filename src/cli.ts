@@ -222,7 +222,11 @@ export async function main(args: string[]): Promise<void> {
       try { await access(output); throw new Error(localized(locale, 'The output file already exists. Use --out to choose a new path.', '출력 파일이 이미 있습니다. --out으로 새 경로를 지정하세요.')); }
       catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
       const suite = await planFlow(flow, config.planner, { platform });
-      suite.source = { file: arg!, sha256: sha256(flow) };
+      const sourceDirectory = dirname(flowPath);
+      const inWorkspaceFlows = sourceDirectory === join(workspace, 'flows')
+        || sourceDirectory === join(await realpath(workspace), 'flows');
+      const sourceFile = inWorkspaceFlows ? `flows/${basename(flowPath)}` : arg!;
+      suite.source = { file: sourceFile, sha256: sha256(flow) };
       await writeJSON(output, suite, true);
       console.log(localized(locale, `Cases created: ${output}\n${suite.cases.filter((c) => c.questions.length).length} of ${suite.cases.length} cases have open questions.`, `케이스 생성: ${output}\n${suite.cases.length}개 중 확인 질문이 있는 케이스 ${suite.cases.filter((c) => c.questions.length).length}개`)); return;
     }

@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtemp, mkdir, readFile, readdir, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
-import { request } from 'node:http';
+import { mkdtemp, mkdir, readFile, readdir, realpath, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
+import { createServer, request } from 'node:http';
 import { createConnection } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -270,6 +270,54 @@ test('UI script preview matches the selected Android Settings execution path', a
     assert.equal((await post(app.server, app.token, '/api/compile', { suite, targetName: 'absent' })).status, 400);
     assert.equal((await post(app.server, app.token, '/api/compile', { suite: source, targetName: 'settings' })).status, 409);
   } finally { await app.close(); }
+});
+
+test('the CLI planner and UI library share top-level flow files through older and canonical paths', async () => {
+  const app = await fixture();
+  const sample = await readSuite(path.join(app.workspace, 'cases/task-flow.json'));
+  const provider = createServer((incoming, response) => {
+    incoming.resume();
+    response.setHeader('content-type', 'application/json');
+    response.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify(sample) } }] }));
+  });
+  try {
+    await new Promise<void>((resolve) => { provider.listen(0, '127.0.0.1', resolve); });
+    const address = provider.address();
+    assert.ok(address && typeof address !== 'string');
+    const qa = (...args: string[]) => runCli(process.execPath, [cli, ...args, '--workspace', app.workspace]);
+    await qa('model', 'planner', '--url', `http://127.0.0.1:${address.port}/v1`, '--model', 'mock-model');
+
+    const flow = '# Sample flow\n\nThe saved source keeps its identity.\n';
+    const canonicalWorkspace = await realpath(app.workspace);
+    for (const [name, source] of [['dot', './flows/dot.md'], ['absolute', path.join(canonicalWorkspace, 'flows/absolute.md')]] as const) {
+      await writeFile(path.join(app.workspace, 'flows', `${name}.md`), flow);
+      const file = `${name}.json`;
+      const casePath = path.join(app.workspace, 'cases', file);
+      await qa('plan', source);
+      const suite = await readSuite(casePath);
+      assert.deepEqual(suite.source, { file: `flows/${name}.md`, sha256: sha256(flow) });
+      await qa('validate', `cases/${file}`);
+      const route = `${app.server.url}/api/suite?file=${file}`;
+      assert.equal((await fetch(route)).status, 200);
+
+      // Keep archives and report hashes based on the originally saved suite.
+      const older = { ...suite, source: { ...suite.source!, file: source } };
+      await writeFile(casePath, JSON.stringify(older));
+      assert.ok((await state(app.server)).suites.some((entry) => entry.file === file));
+      const reopened = await fetch(route);
+      assert.equal(reopened.status, 200);
+      const saved = await reopened.json() as { suite: Suite; flow: string; suiteHash: string };
+      assert.deepEqual(saved.suite.source, older.source);
+      assert.equal(saved.flow, flow);
+      assert.equal(saved.suiteHash, sha256(JSON.stringify(older)));
+      if (path.isAbsolute(source)) {
+        assert.equal((await post(app.server, app.token, '/api/import', { suite: older, flow })).status, 400);
+      }
+    }
+  } finally {
+    await new Promise<void>((resolve) => { provider.close(() => resolve()); });
+    await app.close();
+  }
 });
 
 test('a valid large suite can be listed and reopened after saving', async () => {
