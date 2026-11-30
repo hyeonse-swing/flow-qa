@@ -12,10 +12,10 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { createPreferenceScript } from '@hyeonse/design-system/preferences';
 import { PlannerError } from '../src/planner.ts';
-import { failureReport, renderMarkdown, type QAReport } from '../src/report.ts';
+import { failureReport, isSavedReport, renderMarkdown, type QAReport } from '../src/report.ts';
 import { selectCases } from '../src/case-selection.ts';
 import { targetFingerprint } from '../src/targets.ts';
-import type { Config, Suite } from '../src/schema.ts';
+import { suiteSchema, type Config, type Suite } from '../src/schema.ts';
 import { startUIServer, type UIServerHandle } from '../src/ui/server.ts';
 import { initWorkspace, readConfig, readSuite, sha256 } from '../src/workspace.ts';
 
@@ -823,6 +823,84 @@ test('run history searches beyond state, paginates by mtime and UUID, and skips 
     assert.deepEqual(await readFile(path.join(root, records[0]!.id, 'qa-report.json')), reportBefore);
     assert.deepEqual(await readFile(path.join(app.workspace, 'flowqa.config.json')), configBefore);
   } finally { await app.close(); await rm(outside, { recursive: true, force: true }); }
+});
+
+test('a valid pretty report over 2 MiB remains in run history, detail, and CLI reruns', async () => {
+  const app = await fixture();
+  try {
+    const suite: Suite = {
+      schemaVersion: 'flow-qa/suite-1', id: 'large-report', title: 'Large report suite',
+      requirements: [{ id: 'REQ1', text: 'Verify the page heading.' }],
+      cases: Array.from({ length: 75 }, (_, caseIndex) => ({
+        id: `TC${caseIndex + 1}`, title: `Heading scenario ${caseIndex + 1}`, requirementIds: ['REQ1'],
+        preconditions: [], questions: [],
+        steps: Array.from({ length: 100 }, (_, stepIndex) => ({
+          type: 'assertVisible' as const,
+          locator: { by: 'role' as const, value: 'heading' as const, name: `Heading ${stepIndex + 1}` },
+          visible: true,
+        })),
+      })),
+    };
+    const suiteContent = `${JSON.stringify(suite, null, 2)}\n`;
+    assert.ok(Buffer.byteLength(JSON.stringify(suite)) < 1024 * 1024);
+    assert.equal(suiteSchema.safeParse(suite).success, true);
+
+    const parentRunId = randomUUID();
+    const startedAt = '2026-11-30T00:00:00.000Z';
+    const report = failureReport({ suite, runId: parentRunId, suiteHash: sha256(suiteContent),
+      target: { name: 'demo', url: 'http://127.0.0.1:4178' }, startedAt,
+      finishedAt: '2026-11-30T00:01:00.000Z', blockedReasons: new Map() }, 'failed', 'One heading differed.');
+    report.cases.forEach((item, caseIndex) => {
+      const failed = caseIndex === 0;
+      item.status = failed ? 'failed' : 'passed';
+      if (!failed) delete item.reason;
+      item.attempts = [{ index: 0, status: failed ? 'failed' : 'passed', startedAt, durationMs: 1,
+        ...(failed ? { error: { code: 'ASSERTION_FAILED', message: 'One heading differed.' } } : {}),
+        secondaryErrors: [], artifacts: [],
+        steps: suite.cases[caseIndex]!.steps.map((_step, stepIndex) => ({
+          api: 'expect', label: `Heading checkpoint ${caseIndex + 1}.${stepIndex + 1} remained visible in the checkout flow`,
+          status: failed && stepIndex === 99 ? 'failed' : 'passed', sourceStepIndex: stepIndex,
+        })) }];
+    });
+    assert.equal(isSavedReport(report), true);
+    const reportContent = `${JSON.stringify(report, null, 2)}\n`;
+    assert.ok(Buffer.byteLength(reportContent) > 2 * 1024 * 1024, 'The fixture must cross the old 2 MiB read limit.');
+    const parentDir = path.join(app.workspace, '.flowqa', 'runs', parentRunId);
+    await mkdir(parentDir);
+    await writeFile(path.join(parentDir, 'qa-report.json'), reportContent);
+    await writeFile(path.join(parentDir, 'qa-report.md'), renderMarkdown(report));
+
+    const childRunId = randomUUID();
+    const child: QAReport = { ...report, runId: childRunId, parentRunId,
+      selection: { caseIds: [report.cases[0]!.id], totalCases: report.cases.length }, cases: [report.cases[0]!] };
+    assert.equal(isSavedReport(child), true);
+    const childDir = path.join(app.workspace, '.flowqa', 'runs', childRunId);
+    await mkdir(childDir);
+    await writeFile(path.join(childDir, 'qa-report.json'), JSON.stringify(child));
+
+    const history = (await state(app.server)).runs;
+    const parentHistory = history.find((run) => run.runId === parentRunId);
+    assert.ok(parentHistory);
+    assert.deepEqual({ runId: parentHistory.runId, status: parentHistory.status,
+      caseCount: parentHistory.caseCount, passedCount: parentHistory.passedCount }, {
+      runId: parentRunId, status: 'failed', caseCount: 75, passedCount: 74,
+    });
+    const summaryResponse = await fetch(`${app.server.url}/api/run-summary?runId=${parentRunId}`);
+    assert.equal(summaryResponse.status, 200);
+    const summary = await summaryResponse.json() as { run: { runId: string; caseCount: number; passedCount: number } };
+    assert.deepEqual({ runId: summary.run.runId, caseCount: summary.run.caseCount, passedCount: summary.run.passedCount },
+      { runId: parentRunId, caseCount: 75, passedCount: 74 });
+    const detailResponse = await fetch(`${app.server.url}/api/report?runId=${parentRunId}`);
+    assert.equal(detailResponse.status, 200);
+    const detail = await detailResponse.json() as { report: QAReport; markdown: string };
+    assert.equal(sha256(JSON.stringify(detail.report)), sha256(JSON.stringify(report)));
+    assert.equal(detail.report.cases.at(-1)?.attempts[0]?.steps.at(-1)?.label,
+      'Heading checkpoint 75.100 remained visible in the checkout flow');
+    assert.match(detail.markdown, /QA results/);
+    const { stdout } = await runCli(process.execPath, [cli, 'reruns', `.flowqa/runs/${parentRunId}`,
+      '--lang', 'en', '--workspace', app.workspace]);
+    assert.equal(stdout.trim(), `failed\t.flowqa/runs/${childRunId}`);
+  } finally { await app.close(); }
 });
 
 test('selected run API validates IDs and review gates, preserves full snapshots, and exposes partial scope', async () => {
