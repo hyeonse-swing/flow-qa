@@ -140,8 +140,44 @@ try {
   assert.equal(compared.comparison.counts['now-passed'], 0);
   assert.match(await page.locator('#comparison-warnings').textContent(), /selected|partial|selection/i);
   await page.screenshot({ path: path.join(artifacts, 'selected-comparison-en.png'), fullPage: true });
+
+  const mobileSuite = {
+    schemaVersion: 'flow-qa/suite-1', platform: 'mobile', id: 'android-preview', title: 'Android target refresh',
+    requirements: [{ id: 'R1', text: 'The app opens.' }],
+    cases: [{ id: 'C1', title: 'App opens', requirementIds: ['R1'], steps: [
+      { type: 'launchApp' }, { type: 'assertVisible', locator: { by: 'text', value: 'Ready' } },
+    ] }],
+  };
+  const configPath = path.join(workspace, 'flowqa.config.json');
+  const setAndroidTarget = bundleId => writeJSON(configPath, {
+    schemaVersion: 'flow-qa/config-1',
+    targets: { android: { kind: 'mobile', platform: 'android', bundleId, device: 'emulator-5580' } },
+  });
+  const refreshAndroidTarget = async bundleId => {
+    await setAndroidTarget(bundleId);
+    await page.locator('#reconnect-btn').click();
+    await page.waitForFunction(id => document.querySelector('#target-select option[value="android"]')?.textContent.includes(id), bundleId);
+  };
+  await writeJSON(path.join(workspace, 'cases/android-preview.json'), mobileSuite);
+  await refreshAndroidTarget('com.example.demo');
+  await page.locator('[data-view="library"]').click();
+  await page.locator('#library-list .list-row').filter({ hasText: mobileSuite.title }).getByRole('button').click();
+  await page.locator('#target-select').selectOption('android');
+  assert.match(await page.locator('#script-preview').textContent(), /await app\.open\(\)/);
+  await page.locator('#review-checkbox').check();
+  await refreshAndroidTarget('com.android.settings');
+  assert.equal(await page.locator('#review-checkbox').isChecked(), false);
+  await page.waitForFunction(() => document.querySelector('#script-preview').textContent.includes('await device.openApp("com.android.settings")'));
+  await page.locator('details:has(#script-download) > summary').click();
+  const [downloadedScript] = await Promise.all([page.waitForEvent('download'), page.locator('#script-download').click()]);
+  assert.equal(await readFile(await downloadedScript.path(), 'utf8'), await page.locator('#script-preview').textContent());
+  await page.locator('#review-checkbox').check();
+  await refreshAndroidTarget('com.example.demo');
+  assert.equal(await page.locator('#review-checkbox').isChecked(), false);
+  assert.match(await page.locator('#script-preview').textContent(), /await app\.open\(\)/);
+
   assert.deepEqual(errors, []);
-  const result = { selectedExecution: true, realBrowserCases: 2, unselectedRequests: excludedRequests, selectedBlockedCases: 1, fullSnapshotPreserved: true, scopeInReportsAndComparison: true, reviewInvalidated: true, bilingual: true, mobileOverflow: false, modelCalls: 0 };
+  const result = { selectedExecution: true, realBrowserCases: 2, unselectedRequests: excludedRequests, selectedBlockedCases: 1, fullSnapshotPreserved: true, scopeInReportsAndComparison: true, reviewInvalidated: true, androidTargetScriptRefresh: true, bilingual: true, mobileOverflow: false, modelCalls: 0 };
   await writeFile(path.join(artifacts, 'result.json'), JSON.stringify(result, null, 2) + '\n');
   console.log(JSON.stringify(result, null, 2));
 } finally {
