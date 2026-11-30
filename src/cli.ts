@@ -5,13 +5,14 @@ import { resolve, dirname, basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { localeFromEnv, localized, localizeProductMessage, type Locale } from './i18n.ts';
-import { configSchema, idSchema, modelSchema, targetSchema } from './schema.ts';
+import { configSchema, idSchema, modelSchema, suiteSchema, targetSchema, type Suite } from './schema.ts';
 import { initWorkspace, readConfig, readSuite, sha256, verifySuiteSource, withConfigLock, writeConfig, writeJSON } from './workspace.ts';
 import { buildPlanningPrompt, planFlow } from './planner.ts';
 import { compileSuite } from './compiler.ts';
 import { CaseSelectionError, isReportSelectionValid, selectCases } from './case-selection.ts';
-import { runSuite } from './engine.ts';
+import { runSuite, type RunSuiteOptions } from './engine.ts';
 import { MAX_SAVED_REPORT_BYTES, RUN_ID, parseArchivedReportEnvelope, renderSavedMarkdown, type QAReport } from './report.ts';
+import { prepareRerunSelection } from './rerun.ts';
 import { registrationTarget, sameReportTarget, targetLabel, type ReportTarget } from './targets.ts';
 import { compareCaseSteps } from './step-comparison.ts';
 import { createAgentHandoff, reviewAgentHandoff } from './agent-handoff.ts';
@@ -39,6 +40,7 @@ Usage: flow-qa <command> [arguments] [options]
   agent-review <handoff-dir> <result.json>
                                       Check agent-supplied findings and evidence references
   report <run-directory>              View a saved QA report
+  rerun <run-directory>               Rerun failed/error cases from a saved report
   reruns <run-directory>              List runs prepared from a saved report
   compare <run-a> <run-b>              Compare case results and authored steps
   ui [--demo] [--port 4310]           Start the local QA UI
@@ -71,6 +73,7 @@ Local example: flow-qa ui --demo
   agent-review <handoff-dir> <result.json>
                                       에이전트 관찰 결과와 증거 파일 참조 검사
   report <run-directory>              저장된 QA 리포트 보기
+  rerun <run-directory>               저장된 실행의 실패·오류 케이스 재실행
   reruns <run-directory>              저장된 리포트에서 시작한 재실행 찾기
   compare <run-a> <run-b>             케이스 결과와 원본 단계 비교
   ui [--demo] [--port 4310]           로컬 QA 화면 실행
@@ -128,6 +131,82 @@ async function chromiumInstalled(): Promise<boolean> {
     await access(executable, constants.X_OK);
     return true;
   } catch { return false; }
+}
+
+const SAFE_CASE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,159}$/;
+
+async function safeWorkspaceDirectory(workspace: string, parts: string[], message = 'Invalid workspace path.'): Promise<string> {
+  let directory = workspace;
+  for (const part of parts) {
+    directory = join(directory, part);
+    const info = await lstat(directory);
+    if (!info.isDirectory() || info.isSymbolicLink() || await realpath(directory) !== directory) {
+      throw new Error(message);
+    }
+  }
+  return directory;
+}
+
+async function readSafeFile(directory: string, name: string, limit: number): Promise<string> {
+  const path = join(directory, name);
+  const info = await lstat(path);
+  if (!info.isFile() || info.isSymbolicLink() || info.size > limit || await realpath(path) !== path) {
+    throw new Error('Invalid saved file path or size.');
+  }
+  const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+  try {
+    const opened = await handle.stat();
+    if (!opened.isFile() || opened.size > limit) throw new Error('Invalid saved file path or size.');
+    return await handle.readFile('utf8');
+  } finally { await handle.close(); }
+}
+
+function savedFlowName(suite: Suite, roots: readonly string[]): string | undefined {
+  if (!suite.source) return undefined;
+  const file = suite.source.file;
+  const relative = /^(?:\.\/)?flows\/([^/\\]+)$/.exec(file);
+  const name = relative?.[1] ?? (roots.includes(dirname(file)) ? basename(file) : undefined);
+  if (!name || !SAFE_CASE_NAME.test(name) || name.includes('..') || !name.endsWith('.md')) {
+    throw new Error('Invalid source flow path.');
+  }
+  return name;
+}
+
+async function savedRunPath(workspace: string, input: string | undefined, locale: Locale) {
+  const canonicalWorkspace = await realpath(workspace);
+  const root = await safeWorkspaceDirectory(canonicalWorkspace, ['.flowqa', 'runs'],
+    localized(locale, 'Invalid workspace run path.', '작업 공간의 실행 경로가 유효하지 않습니다.'));
+  const selectedDir = resolve(workspace, required(input, localized(locale, 'Run directory', '실행 폴더'), locale));
+  const id = basename(selectedDir);
+  const info = await lstat(selectedDir);
+  if (!RUN_ID.test(id) || !info.isDirectory() || info.isSymbolicLink() || await realpath(selectedDir) !== join(root, id)) {
+    throw new Error(localized(locale, 'Choose a saved run in this workspace.', '이 작업 공간에 저장된 실행을 선택하세요.'));
+  }
+  return { canonicalWorkspace, root, id };
+}
+
+async function readArchivedRun(root: string, id: string): Promise<QAReport | undefined> {
+  const directory = join(root, id);
+  const info = await lstat(directory);
+  if (!info.isDirectory() || info.isSymbolicLink() || await realpath(directory) !== directory) return undefined;
+  const report = parseArchivedReportEnvelope(JSON.parse(await readSafeFile(directory, 'qa-report.json', MAX_SAVED_REPORT_BYTES)));
+  return report?.runId === id ? report : undefined;
+}
+
+async function executeRun(options: Omit<RunSuiteOptions, 'signal'>, locale: Locale, rerun = false): Promise<void> {
+  const controller = new AbortController();
+  const interrupt = () => controller.abort();
+  process.once('SIGINT', interrupt); process.once('SIGTERM', interrupt);
+  try {
+    const { report, runDir } = await runSuite({ ...options, signal: controller.signal });
+    if (report.selection) console.log(localized(locale,
+      `${rerun ? 'Selected rerun' : 'Selected run'}: ${report.selection.caseIds.length}/${report.selection.totalCases} cases; the full suite was not evaluated.`,
+      `${rerun ? '선택 재실행' : '선택 실행'}: ${report.selection.totalCases}개 중 ${report.selection.caseIds.length}개. 전체 케이스를 검증한 결과가 아닙니다.`));
+    console.log(localized(locale,
+      `Run result: ${report.status}\nQA report: ${resolve(runDir, 'qa-report.md')}\nRaw result: ${resolve(runDir, 'qa-report.json')}`,
+      `실행 결과: ${report.status}\nQA 리포트: ${resolve(runDir, 'qa-report.md')}\n원본 결과: ${resolve(runDir, 'qa-report.json')}`));
+    process.exitCode = report.status === 'passed' ? 0 : report.status === 'interrupted' ? 130 : 1;
+  } finally { process.off('SIGINT', interrupt); process.off('SIGTERM', interrupt); }
 }
 
 export async function main(args: string[]): Promise<void> {
@@ -282,16 +361,8 @@ export async function main(args: string[]): Promise<void> {
         if (error instanceof CaseSelectionError) throw new Error(localizeProductMessage('Select one or more unique cases from this suite.', locale));
         throw error;
       }
-      const controller = new AbortController();
-      const interrupt = () => controller.abort();
-      process.once('SIGINT', interrupt); process.once('SIGTERM', interrupt);
-      try {
-        const { report, runDir } = await runSuite({ workspace, suite, config, targetName: required(targetName, '--target', locale), signal: controller.signal,
-          ...(caseIds ? { caseIds } : {}) });
-        if (report.selection) console.log(localized(locale, `Selected run: ${report.selection.caseIds.length}/${report.selection.totalCases} cases; the full suite was not evaluated.`, `선택 실행: ${report.selection.totalCases}개 중 ${report.selection.caseIds.length}개. 전체 케이스를 검증한 결과가 아닙니다.`));
-        console.log(localized(locale, `Run result: ${report.status}\nQA report: ${resolve(runDir, 'qa-report.md')}\nRaw result: ${resolve(runDir, 'qa-report.json')}`, `실행 결과: ${report.status}\nQA 리포트: ${resolve(runDir, 'qa-report.md')}\n원본 결과: ${resolve(runDir, 'qa-report.json')}`));
-        process.exitCode = report.status === 'passed' ? 0 : report.status === 'interrupted' ? 130 : 1;
-      } finally { process.off('SIGINT', interrupt); process.off('SIGTERM', interrupt); }
+      await executeRun({ workspace, suite, config, targetName: required(targetName, '--target', locale),
+        ...(caseIds ? { caseIds } : {}) }, locale);
       return;
     }
     if (command === 'report') {
@@ -301,50 +372,67 @@ export async function main(args: string[]): Promise<void> {
       catch { /* Preserve the saved Markdown when normalized JSON is absent or malformed. */ }
       console.log(content.replace(/\u001b/g, '')); return;
     }
-    if (command === 'reruns') {
-      if (second) throw new Error(localized(locale, 'reruns accepts one run directory.', 'reruns에는 실행 폴더 하나만 지정하세요.'));
-      const canonicalWorkspace = await realpath(workspace);
-      let root = canonicalWorkspace;
-      for (const part of ['.flowqa', 'runs']) {
-        root = join(root, part);
-        const info = await lstat(root);
-        if (!info.isDirectory() || info.isSymbolicLink() || await realpath(root) !== root) {
-          throw new Error(localized(locale, 'Invalid workspace run path.', '작업 공간의 실행 경로가 유효하지 않습니다.'));
+    if (command === 'rerun') {
+      if (positionals.length !== 2 || values.target !== undefined || values.out !== undefined ||
+        values.url !== undefined || values.model !== undefined || values['key-env'] !== undefined || values['prompt-only']) {
+        throw new Error(localized(locale, 'rerun accepts one run directory and the saved target.', 'rerun에는 실행 폴더 하나와 저장된 대상만 사용할 수 있습니다.'));
+      }
+      const { canonicalWorkspace, root: runsRoot, id: originalId } = await savedRunPath(workspace, arg, locale);
+      let previous: QAReport | undefined;
+      try { previous = await readArchivedRun(runsRoot, originalId); }
+      catch { /* Invalid or unsafe saved run. */ }
+      if (!previous || previous.runId !== originalId) {
+        throw new Error(localized(locale, 'This is not a valid saved run.', '유효한 저장 실행이 아닙니다.'));
+      }
+      const casesRoot = await safeWorkspaceDirectory(canonicalWorkspace, ['cases']);
+      const matches: { file: string; suite: Suite }[] = [];
+      const flowRoots = [join(canonicalWorkspace, 'flows'), join(workspace, 'flows')];
+      for (const file of await readdir(casesRoot)) {
+        if (!SAFE_CASE_NAME.test(file) || file.includes('..') || !file.endsWith('.json')) continue;
+        try {
+          const suite = suiteSchema.parse(JSON.parse(await readSafeFile(casesRoot, file, 1024 * 1024)));
+          savedFlowName(suite, flowRoots);
+          if (suite.id === previous.suiteId) matches.push({ file, suite });
+        } catch { /* Invalid or unsafe case files are absent from the saved library. */ }
+      }
+      if (matches.length !== 1) {
+        throw new Error(localized(locale,
+          matches.length ? 'Multiple saved case files match this report.' : 'No saved case file matches this report.',
+          matches.length ? '이 보고서와 일치하는 케이스 파일이 여러 개입니다.' : '이 보고서와 일치하는 케이스 파일이 없습니다.'));
+      }
+      const suite = matches[0]!.suite;
+      const flowName = savedFlowName(suite, flowRoots);
+      if (flowName) {
+        const flowRoot = await safeWorkspaceDirectory(canonicalWorkspace, ['flows']);
+        const flow = await readSafeFile(flowRoot, flowName, 128 * 1024);
+        if (sha256(flow) !== suite.source!.sha256) {
+          throw new Error(localized(locale, 'The source flow changed. Save the cases again.', '원본 플로우가 변경됐습니다. 케이스를 다시 저장하세요.'));
         }
       }
-      const selectedDir = resolve(workspace, required(arg, localized(locale, 'Run directory', '실행 폴더'), locale));
-      const originalId = basename(selectedDir);
-      const selectedInfo = await lstat(selectedDir);
-      if (!RUN_ID.test(originalId) || selectedInfo.isSymbolicLink() ||
-        await realpath(selectedDir) !== join(root, originalId)) {
-        throw new Error(localized(locale, 'Choose a saved run in this workspace.', '이 작업 공간에 저장된 실행을 선택하세요.'));
+      const config = configSchema.parse(JSON.parse(await readSafeFile(canonicalWorkspace, 'flowqa.config.json', 256 * 1024)));
+      const prepared = prepareRerunSelection(previous, suite, config);
+      if (prepared.caseIds.length === 0) {
+        console.log(localizeProductMessage('No failed or errored cases are available to rerun.', locale));
+        return;
       }
-      const readReport = async (id: string): Promise<QAReport | undefined> => {
-        const dir = join(root, id);
-        const dirInfo = await lstat(dir);
-        if (!dirInfo.isDirectory() || dirInfo.isSymbolicLink() || await realpath(dir) !== dir) return undefined;
-        const file = join(dir, 'qa-report.json');
-        const fileInfo = await lstat(file);
-        if (!fileInfo.isFile() || fileInfo.isSymbolicLink() || fileInfo.size > MAX_SAVED_REPORT_BYTES ||
-          await realpath(file) !== file) return undefined;
-        const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW);
-        let contents: string;
-        try {
-          const opened = await handle.stat();
-          if (!opened.isFile() || opened.size > MAX_SAVED_REPORT_BYTES) return undefined;
-          contents = await handle.readFile('utf8');
-        } finally { await handle.close(); }
-        const report = parseArchivedReportEnvelope(JSON.parse(contents));
-        return report?.runId === id ? report : undefined;
-      };
+      if (!prepared.targetMatches) {
+        throw new Error(localized(locale, 'The selected target changed. Review it again.', '실행 대상 설정이 변경됐습니다. 다시 확인하세요.'));
+      }
+      await executeRun({ workspace: canonicalWorkspace, suite, config, targetName: prepared.targetName,
+        caseIds: prepared.caseIds, parentRunId: originalId }, locale, true);
+      return;
+    }
+    if (command === 'reruns') {
+      if (second) throw new Error(localized(locale, 'reruns accepts one run directory.', 'reruns에는 실행 폴더 하나만 지정하세요.'));
+      const { root, id: originalId } = await savedRunPath(workspace, arg, locale);
       let original: QAReport | undefined;
-      try { original = await readReport(originalId); } catch { /* Invalid saved run. */ }
+      try { original = await readArchivedRun(root, originalId); } catch { /* Invalid saved run. */ }
       if (!original) throw new Error(localized(locale, 'This is not a valid saved run.', '유효한 저장 실행이 아닙니다.'));
       const matches: { id: string; status: QAReport['status']; mtime: number }[] = [];
       for (const id of await readdir(root)) {
         if (!RUN_ID.test(id) || id === originalId) continue;
         try {
-          const report = await readReport(id);
+          const report = await readArchivedRun(root, id);
           if (report?.parentRunId !== originalId) continue;
           matches.push({ id, status: report.status, mtime: (await lstat(join(root, id))).mtimeMs });
         } catch { /* Incomplete or unsafe saved run. */ }

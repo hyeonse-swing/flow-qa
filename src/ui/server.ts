@@ -7,12 +7,13 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { z } from 'zod';
 import { chromium } from 'playwright';
 import { compileSuite } from '../compiler.ts';
-import { CaseSelectionError, isReportSelectionValid, selectCases } from '../case-selection.ts';
+import { CaseSelectionError, selectCases } from '../case-selection.ts';
 import { runSuite, type RunSuiteOptions, type RunSuiteResult } from '../engine.ts';
 import { localeFromAcceptLanguage, localizeProductMessage, type Locale } from '../i18n.ts';
 import { EvidenceError, readEvidence } from './evidence.ts';
 import { buildPlanningPrompt, planFlow, PlannerError } from '../planner.ts';
 import { MAX_SAVED_REPORT_BYTES, RUN_ID, parseArchivedReportEnvelope, renderSavedMarkdown, type QAReport } from '../report.ts';
+import { prepareRerunSelection } from '../rerun.ts';
 import { compareReports, ComparisonError, renderComparisonMarkdown } from '../run-comparison.ts';
 import { configSchema, idSchema, modelSchema, suiteSchema, targetSchema, type Config, type PlannerConnection, type Suite } from '../schema.ts';
 import { registrationTarget, targetFingerprint } from '../targets.ts';
@@ -380,32 +381,15 @@ export async function startUIServer(options: UIServerOptions): Promise<UIServerH
       }
       throw error;
     }
-    const { suite } = selected;
-    if (sha256(`${JSON.stringify(suite, null, 2)}\n`) !== previous.suiteHash) {
-      throw new HTTPError(409, 'The saved case file changed since this run. Review it before rerunning.');
-    }
-    const available = new Set(suite.cases.map((item) => item.id));
-    if (previous.cases.some((item) => !item.id.trim() || !available.has(item.id)) ||
-      new Set(previous.cases.map((item) => item.id)).size !== previous.cases.length ||
-      (!previous.selection && previous.cases.length !== suite.cases.length)) {
-      throw new HTTPError(409, 'The report cases do not match the saved case file.');
-    }
-    if (previous.selection && (previous.selection.totalCases !== suite.cases.length ||
-      !isReportSelectionValid(previous.cases, previous.selection))) {
-      throw new HTTPError(409, 'The report selection does not match the saved case file.');
-    }
-    const failing = new Set(previous.cases.filter((item) => item.status === 'failed' || item.status === 'error').map((item) => item.id));
-    const caseIds = suite.cases.filter((item) => failing.has(item.id)).map((item) => item.id);
-    if (caseIds.length === 0) throw new HTTPError(409, 'No failed or errored cases are available to rerun.');
     const settings = await config();
-    const targetName = previous.target.name;
-    const expectedFingerprint = targetFingerprint(previous.target);
-    const currentTarget = Object.hasOwn(settings.targets, targetName) ? settings.targets[targetName] : undefined;
-    return { originRunId: runId, file, ...selected, caseIds, targetName,
-      targetFingerprint: expectedFingerprint,
-      targetMatches: Boolean(currentTarget &&
-        (suite.platform ?? 'web') === (currentTarget.kind === 'mobile' ? 'mobile' : 'web') &&
-        targetFingerprint(currentTarget) === expectedFingerprint) };
+    try {
+      const prepared = prepareRerunSelection(previous, selected.suite, settings);
+      if (prepared.caseIds.length === 0) throw new Error('No failed or errored cases are available to rerun.');
+      return { originRunId: runId, file, ...selected,
+        ...prepared };
+    } catch (error) {
+      throw new HTTPError(409, (error as Error).message);
+    }
   }
   async function runCandidates(): Promise<RunCandidate[]> {
     const root = await directory(['.flowqa', 'runs']);
