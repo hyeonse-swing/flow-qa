@@ -107,6 +107,13 @@
     return Boolean(app.draft && app.script && app.savedFile && app.savedHash && !app.dirty && !app.stale && !app.busy && !hasUnsavedScenario());
   }
   function canDownloadSourceMarkdown() { return canDownloadSavedCases() && Boolean(app.draft.source); }
+  function sourceFileName(source) { return source.file.split(/[\\/]/).at(-1); }
+  function downloadSavedCases() {
+    if (!canDownloadSavedCases()) return;
+    const { source } = app.draft;
+    const suite = source ? { ...app.draft, source: { ...source, file: `flows/${sourceFileName(source)}` } } : app.draft;
+    download(app.savedFile, `${JSON.stringify(suite, null, 2)}\n`, 'application/json');
+  }
   function readiness() {
     const active = app.state?.active;
     const ready = !!app.draft && !!app.script && !app.stale && !app.dirty;
@@ -704,7 +711,10 @@
       if (jsonFiles[0].size > 1024 * 1024 || (markdownFiles[0] && markdownFiles[0].size > 128 * 1024)) throw localizedError('app.importTooLarge');
       let suite;
       try { suite = JSON.parse(await jsonFiles[0].text()); } catch { throw localizedError('app.invalidJson'); }
-      const flow = markdownFiles[0] ? await markdownFiles[0].text() : undefined;
+      // Keep an initial UTF-8 BOM in the text used to verify the source hash.
+      const flow = markdownFiles[0]
+        ? new TextDecoder('utf-8', { ignoreBOM: true }).decode(await markdownFiles[0].arrayBuffer())
+        : undefined;
       const body = { suite, ...(flow === undefined ? {} : { flow }) };
       if (new TextEncoder().encode(JSON.stringify(body)).byteLength > 256 * 1024) throw localizedError('app.importTooLarge');
       const result = await api('/api/import', body);
@@ -1073,8 +1083,8 @@
     $('import-btn').addEventListener('click', importFiles);
     $('global-stop-btn').addEventListener('click', stop);
     $('reconnect-btn').addEventListener('click', () => refresh(true).catch(showError));
-    $('suite-download').addEventListener('click', () => { if (canDownloadSavedCases()) download(app.savedFile, `${JSON.stringify(app.draft, null, 2)}\n`, 'application/json'); });
-    $('flow-download').addEventListener('click', () => { if (canDownloadSourceMarkdown()) download(app.draft.source.file.split('/').pop(), app.sourceFlow, 'text/markdown'); });
+    $('suite-download').addEventListener('click', downloadSavedCases);
+    $('flow-download').addEventListener('click', () => { if (canDownloadSourceMarkdown()) download(sourceFileName(app.draft.source), app.sourceFlow, 'text/markdown'); });
     $('script-download').addEventListener('click', () => { if (app.draft && !app.dirty && !app.stale) download(`${app.draft.id || 'flow-qa'}.test.mjs`, app.script, 'text/javascript'); });
     $('report-md').addEventListener('click', downloadReportMarkdown);
     $('report-json').addEventListener('click', () => { if (app.report) download(`${app.selectedRun}.json`, JSON.stringify(app.report, null, 2), 'application/json'); });

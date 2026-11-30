@@ -14,7 +14,10 @@ await mkdir(artifacts, { recursive: true });
 let demo; let ui; let browser;
 try {
   await initWorkspace(workspace);
-  const libraryExample = JSON.parse(await readFile(path.join(workspace, 'cases/task-flow.json'), 'utf8'));
+  const caseFile = path.join(workspace, 'cases/task-flow.json');
+  const libraryExample = JSON.parse(await readFile(caseFile, 'utf8'));
+  const absoluteSource = path.join(workspace, libraryExample.source.file);
+  await writeJSON(caseFile, { ...libraryExample, source: { ...libraryExample.source, file: absoluteSource } });
   await writeJSON(path.join(workspace, 'cases/z-library-search.json'), { ...libraryExample, id: 'lookup-id-only', title: '보관함 Search Sample' });
   demo = await startDemo(0);
   await writeJSON(path.join(workspace, 'flowqa.config.json'), {
@@ -231,6 +234,10 @@ try {
   assert.equal(await hasBeforeUnloadWarning(), false, 'An unchanged source-bound suite is clean.');
   assert.equal(await page.locator('#suite-download').isEnabled(), true, 'Saved cases can be downloaded before choosing a target or confirming review.');
   assert.equal(await page.locator('#flow-download').isEnabled(), true);
+  assert.equal(JSON.parse(suite).source.file, absoluteSource);
+  assert.deepEqual(JSON.parse((await downloadCaseFile('#suite-download')).text), libraryExample);
+  assert.equal((await downloadCaseFile('#flow-download')).name, path.basename(absoluteSource));
+  assert.equal(JSON.parse(await readFile(caseFile, 'utf8')).source.file, absoluteSource, 'Downloading a portable copy keeps the older saved file intact.');
   await page.locator('#target-select').selectOption('demo');
   await page.locator('#review-checkbox').check();
   assert.equal(await page.locator('#run-btn').isEnabled(), true);
@@ -446,7 +453,7 @@ try {
   await page.locator('#language-select').selectOption('ko');
   await page.locator('.draft-section').screenshot({ path: path.join(artifacts, 'import-ko.png') });
   await page.locator('#language-select').selectOption('en');
-  const importedFlow = 'Imported source\r\n\r\nKeep trailing spaces  \r\n';
+  const importedFlow = '\uFEFFImported source\r\n\r\nKeep trailing spaces  \r\n';
   const importedSuite = { ...JSON.parse(suite), id: 'imported-demo', source: {
     file: 'flows/imported-demo.md', sha256: createHash('sha256').update(importedFlow).digest('hex'),
   } };
@@ -498,7 +505,7 @@ try {
   assert.match(exportedJson.name, /^imported-demo-[0-9a-f-]+\.json$/);
   assert.equal(exportedFlow.name, path.basename(savedCopy.source.file));
   assert.deepEqual(JSON.parse(exportedJson.text), savedCopy);
-  assert.equal(exportedFlow.text, importedFlow, 'Markdown download preserves CRLF and trailing spaces exactly.');
+  assert.equal(exportedFlow.text, importedFlow, 'Markdown download preserves the UTF-8 BOM, CRLF, and trailing spaces exactly.');
   assert.equal(createHash('sha256').update(exportedFlow.text).digest('hex'), savedCopy.source.sha256);
   assert.equal(await hasBeforeUnloadWarning(), false, 'Downloading does not modify the saved draft.');
   assert.equal(await page.locator('#run-btn').isEnabled(), false);
@@ -510,7 +517,7 @@ try {
   assert.equal(await page.locator('#flow-download').textContent(), '원본 Markdown 다운로드');
   assert.match(await page.locator('[data-i18n="scenario.importHint"]').textContent(), /TC JSON 1개/);
   await page.locator('#language-select').selectOption('en');
-  const formattedDownload = exportedJson.text.padEnd(300 * 1024, ' ');
+  const formattedDownload = `\uFEFF${exportedJson.text}`.padEnd(300 * 1024, ' ');
   assert.equal((await upload(formattedDownload, exportedFlow.text)).status(), 200, 'Formatting bytes do not count toward the parsed import request.');
   await page.waitForFunction(() => document.querySelector('#draft-source').textContent.includes('imported copy'));
   assert.deepEqual(JSON.parse(await page.locator('#suite-editor').inputValue()).cases, savedCopy.cases);

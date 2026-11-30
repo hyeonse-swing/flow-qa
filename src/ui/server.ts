@@ -156,11 +156,15 @@ function safeBasename(value: string, extension: '.json' | '.md'): string {
   if (!FILE_NAME.test(value) || value.includes('..') || !value.endsWith(extension)) invalid('Invalid file name.');
   return value;
 }
-function sourceName(suite: Suite): string | undefined {
+function sourceName(suite: Suite, workspaceFlowRoots: readonly string[] = []): string | undefined {
   if (!suite.source) return undefined;
-  const match = /^flows\/([^/\\]+)$/.exec(suite.source.file);
-  if (!match) invalid('Invalid source flow path.');
-  return safeBasename(match[1]!, '.md');
+  const file = suite.source.file;
+  const match = /^(?:\.\/)?flows\/([^/\\]+)$/.exec(file);
+  if (match) return safeBasename(match[1]!, '.md');
+  if (path.isAbsolute(file) && workspaceFlowRoots.includes(path.dirname(file))) {
+    return safeBasename(path.basename(file), '.md');
+  }
+  return invalid('Invalid source flow path.');
 }
 function headers(response: ServerResponse): void {
   response.setHeader('Cache-Control', 'no-store');
@@ -194,6 +198,7 @@ async function bodyJSON(request: IncomingMessage): Promise<unknown> {
 
 export interface UIServerOptions {
   workspace: string;
+  workspaceAlias?: string;
   port?: number;
   run?: (options: RunSuiteOptions) => Promise<RunSuiteResult>;
   plan?: (flow: string, model: PlannerConnection, options?: { signal?: AbortSignal; platform?: 'web' | 'mobile' }) => Promise<Suite>;
@@ -210,6 +215,7 @@ export interface UIServerHandle {
 export async function startUIServer(options: UIServerOptions): Promise<UIServerHandle> {
   const workspace = await realpath(options.workspace);
   if (!(await lstat(workspace)).isDirectory()) throw new Error('Flow QA workspace does not exist.');
+  const workspaceFlowRoots = [path.join(workspace, 'flows'), path.resolve(options.workspaceAlias ?? options.workspace, 'flows')];
   const port = options.port ?? 4310;
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('Invalid UI port.');
   const token = randomBytes(32).toString('base64url');
@@ -292,7 +298,7 @@ export async function startUIServer(options: UIServerOptions): Promise<UIServerH
     finally { try { await unlink(path.join(workspace, temp)); } catch { /* renamed */ } }
   }
   async function readSource(suite: Suite, verify: boolean): Promise<string | undefined> {
-    const name = sourceName(suite);
+    const name = sourceName(suite, workspaceFlowRoots);
     if (!name) return undefined;
     const root = await directory(['flows']);
     if (!root) notFound();
@@ -328,7 +334,7 @@ export async function startUIServer(options: UIServerOptions): Promise<UIServerH
     for (const file of files) {
       try {
         const suite = parse(suiteSchema, jsonObject(await readRegular(root, file, MAX_SUITE)));
-        sourceName(suite);
+        sourceName(suite, workspaceFlowRoots);
         summaries.push({ file, id: suite.id, title: suite.title, caseCount: suite.cases.length,
           questionCount: suite.cases.reduce((count, testCase) => count + testCase.questions.length, 0) });
       } catch { /* An invalid or unsafe local file is not offered through the UI. */ }
