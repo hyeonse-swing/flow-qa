@@ -40,7 +40,7 @@ Usage: flow-qa <command> [arguments] [options]
   agent-review <handoff-dir> <result.json>
                                       Check agent-supplied findings and evidence references
   report <run-directory>              View a saved QA report
-  rerun <run-directory>               Rerun failed/error cases from a saved report
+  rerun <run-directory> [--dry-run]   Rerun failed/error cases from a saved report
   reruns <run-directory>              List runs prepared from a saved report
   compare <run-a> <run-b>              Compare case results and authored steps
   ui [--demo] [--port 4310]           Start the local QA UI
@@ -73,7 +73,7 @@ Local example: flow-qa ui --demo
   agent-review <handoff-dir> <result.json>
                                       에이전트 관찰 결과와 증거 파일 참조 검사
   report <run-directory>              저장된 QA 리포트 보기
-  rerun <run-directory>               저장된 실행의 실패·오류 케이스 재실행
+  rerun <run-directory> [--dry-run]   저장된 실행의 실패·오류 케이스 재실행
   reruns <run-directory>              저장된 리포트에서 시작한 재실행 찾기
   compare <run-a> <run-b>             케이스 결과와 원본 단계 비교
   ui [--demo] [--port 4310]           로컬 QA 화면 실행
@@ -218,7 +218,7 @@ export async function main(args: string[]): Promise<void> {
       case: { type: 'string', multiple: true },
       platform: { type: 'string' }, 'bundle-id': { type: 'string' }, device: { type: 'string' },
       'prompt-only': { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
-      demo: { type: 'boolean' }, port: { type: 'string' }, 'with-deps': { type: 'boolean' }, lang: { type: 'string' },
+      'dry-run': { type: 'boolean' }, demo: { type: 'boolean' }, port: { type: 'string' }, 'with-deps': { type: 'boolean' }, lang: { type: 'string' },
     } });
     if (values.lang !== undefined) {
       if (values.lang !== 'en' && values.lang !== 'ko') throw new Error(localized(locale, 'Unsupported language. Use en or ko.', '지원하지 않는 언어입니다. en 또는 ko를 사용하세요.'));
@@ -231,7 +231,7 @@ export async function main(args: string[]): Promise<void> {
         (values['bundle-id'] !== undefined || values.device !== undefined) && command !== 'connect') {
       throw new Error(localized(locale, 'Platform and device options are only supported by connect and plan. See --help.', '플랫폼·기기 옵션은 connect와 plan에서만 사용할 수 있습니다. --help를 참고하세요.'));
     }
-    if (values.case !== undefined && command !== 'run' && command !== 'agent-handoff' || values.demo && command !== 'ui' || values.port && command !== 'ui' ||
+    if (values['dry-run'] && command !== 'rerun' || values.case !== undefined && command !== 'run' && command !== 'agent-handoff' || values.demo && command !== 'ui' || values.port && command !== 'ui' ||
       values['with-deps'] && (command !== 'browser' || arg !== 'install')) throw new Error(localized(locale, 'This option is not supported for the command. See --help.', '이 명령에서 사용할 수 없는 옵션입니다. --help를 참고하세요.'));
     if (command === 'ui') {
       if (arg || second) throw new Error(localized(locale, 'The ui command does not accept positional arguments.', 'ui 명령에는 위치 인자를 사용할 수 없습니다.'));
@@ -411,12 +411,19 @@ export async function main(args: string[]): Promise<void> {
       }
       const config = configSchema.parse(JSON.parse(await readSafeFile(canonicalWorkspace, 'flowqa.config.json', 256 * 1024)));
       const prepared = prepareRerunSelection(previous, suite, config);
+      if (!prepared.targetMatches && (prepared.caseIds.length || values['dry-run'])) {
+        throw new Error(localized(locale, 'The selected target changed. Review it again.', '실행 대상 설정이 변경됐습니다. 다시 확인하세요.'));
+      }
+      if (values['dry-run']) {
+        console.log(localized(locale, `Target: ${prepared.targetName}`, `실행 대상: ${prepared.targetName}`));
+      }
       if (prepared.caseIds.length === 0) {
         console.log(localizeProductMessage('No failed or errored cases are available to rerun.', locale));
         return;
       }
-      if (!prepared.targetMatches) {
-        throw new Error(localized(locale, 'The selected target changed. Review it again.', '실행 대상 설정이 변경됐습니다. 다시 확인하세요.'));
+      if (values['dry-run']) {
+        console.log(localized(locale, `Cases: ${prepared.caseIds.join(', ')}`, `케이스: ${prepared.caseIds.join(', ')}`));
+        return;
       }
       await executeRun({ workspace: canonicalWorkspace, suite, config, targetName: prepared.targetName,
         caseIds: prepared.caseIds, parentRunId: originalId }, locale, true);
@@ -428,16 +435,19 @@ export async function main(args: string[]): Promise<void> {
       let original: QAReport | undefined;
       try { original = await readArchivedRun(root, originalId); } catch { /* Invalid saved run. */ }
       if (!original) throw new Error(localized(locale, 'This is not a valid saved run.', '유효한 저장 실행이 아닙니다.'));
-      const matches: { id: string; status: QAReport['status']; mtime: number }[] = [];
+      const matches: { id: string; status: QAReport['status']; finished: number; started: number }[] = [];
       for (const id of await readdir(root)) {
         if (!RUN_ID.test(id) || id === originalId) continue;
         try {
           const report = await readArchivedRun(root, id);
           if (report?.parentRunId !== originalId) continue;
-          matches.push({ id, status: report.status, mtime: (await lstat(join(root, id))).mtimeMs });
+          const startTime = Date.parse(report.startedAt);
+          const finishTime = Date.parse(report.finishedAt);
+          const started = Number.isFinite(startTime) ? startTime : -Infinity;
+          matches.push({ id, status: report.status, started, finished: Number.isFinite(finishTime) ? finishTime : started });
         } catch { /* Incomplete or unsafe saved run. */ }
       }
-      matches.sort((a, b) => b.mtime - a.mtime || a.id.localeCompare(b.id));
+      matches.sort((a, b) => b.finished - a.finished || b.started - a.started || a.id.localeCompare(b.id));
       if (!matches.length) {
         console.log(localized(locale, 'No runs were prepared from this report.', '이 리포트에서 시작한 재실행이 없습니다.'));
         return;

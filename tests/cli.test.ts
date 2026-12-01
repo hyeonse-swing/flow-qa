@@ -15,7 +15,7 @@ import type { Suite } from '../src/schema.ts';
 const exec = promisify(execFile);
 const bin = fileURLToPath(new URL('../bin/flow-qa.mjs', import.meta.url));
 
-test('reruns lists only direct saved children in UI history order and prints reusable paths', async () => {
+test('reruns uses recorded chronology, keeps undated children, and prints reusable paths', async () => {
   const workspace = await mkdtemp(join(tmpdir(), 'flow-qa-reruns-cli-'));
   const qa = (...args: string[]) => exec(process.execPath, [bin, ...args, '--workspace', workspace]);
   const ids = {
@@ -37,7 +37,7 @@ test('reruns lists only direct saved children in UI history order and prints reu
       const report = failureReport({
         suite, runId: id, ...(parentRunId ? { parentRunId } : {}), suiteHash: 'a'.repeat(64),
         target: { name: 'demo', url: 'https://example.test' },
-        startedAt: '2026-11-25T00:00:00.000Z', finishedAt: '2026-11-25T00:01:00.000Z',
+        startedAt: '2026-11-25T00:00:00.000Z', finishedAt: id === ids.newer ? '2026-11-25T00:02:00.000Z' : '2026-11-25T00:01:00.000Z',
         blockedReasons: new Map(),
       }, status, 'Observed failure');
       await writeFile(join(dir, 'qa-report.json'), JSON.stringify(report));
@@ -57,6 +57,7 @@ test('reruns lists only direct saved children in UI history order and prints reu
     await symlink(runPath(ids.parent), runPath(ids.linked));
     await utimes(runPath(ids.older), new Date('2026-11-25T00:00:00.000Z'), new Date('2026-11-25T00:00:00.000Z'));
     await utimes(runPath(ids.newer), new Date('2026-11-25T00:01:00.000Z'), new Date('2026-11-25T00:01:00.000Z'));
+    await writeFile(join(runPath(ids.older), 'note.txt'), 'Follow-up on the earlier run');
     const english = (await qa('reruns', `.flowqa/runs/${ids.parent}`, '--lang', 'en')).stdout.trim().split('\n');
     assert.deepEqual(english, [
       `passed\t.flowqa/runs/${ids.newer}`,
@@ -65,6 +66,12 @@ test('reruns lists only direct saved children in UI history order and prints reu
     assert.match((await qa('report', `.flowqa/runs/${ids.newer}`)).stdout, /Saved report/);
     assert.match((await qa('compare', `.flowqa/runs/${ids.older}`, `.flowqa/runs/${ids.newer}`)).stdout, /Comparing the same suite/);
     assert.equal((await qa('reruns', `.flowqa/runs/${ids.parent}`, '--lang', 'ko')).stdout.trim().split('\n').length, 2);
+    const olderPath = join(runPath(ids.older), 'qa-report.json');
+    const archived = JSON.parse(await readFile(olderPath, 'utf8'));
+    delete archived.startedAt;
+    delete archived.finishedAt;
+    await writeFile(olderPath, JSON.stringify(archived));
+    assert.deepEqual((await qa('reruns', `.flowqa/runs/${ids.parent}`)).stdout.trim().split('\n'), english);
     assert.match((await qa('reruns', `.flowqa/runs/${ids.grandchild}`, '--lang', 'ko')).stdout, /재실행이 없습니다/);
     const runsRoot = join(workspace, '.flowqa', 'runs');
     await rename(runsRoot, join(workspace, 'saved-runs'));
@@ -108,6 +115,9 @@ test('CLI rerun validates saved inputs without starting an unsafe run', async ()
     await save(passedId, { ...report, runId: passedId, status: 'passed', errors: [],
       cases: report.cases.map((item) => ({ ...item, status: 'passed' })) });
     const before = (await readdir(runsRoot)).length;
+    assert.equal((await qa('rerun', `.flowqa/runs/${originalId}`, '--dry-run')).stdout.trim(),
+      `Target: demo\nCases: ${report.cases[1]!.id}`);
+    assert.equal((await readdir(runsRoot)).length, before);
     assert.match((await qa('rerun', `.flowqa/runs/${passedId}`)).stdout, /No failed or errored cases/);
     await assert.rejects(qa('rerun', `.flowqa/runs/${originalId}`, '--target', 'demo'), /accepts one run directory/);
     await assert.rejects(qa('rerun', `.flowqa/runs/${originalId}`, '--model', 'ignored'), /accepts one run directory/);

@@ -79,7 +79,7 @@ const archiveEnvelopeSchema = z.object({
     z.object({ name: z.string(), url: z.string() }),
     z.object({ name: z.string(), kind: z.literal('mobile'), platform: z.enum(['ios', 'android']), bundleId: z.string(), device: z.string() }),
   ]),
-  startedAt: z.string(), finishedAt: z.string(), status: z.enum(['passed', 'failed', 'blocked', 'error', 'interrupted']),
+  startedAt: z.string().default(''), finishedAt: z.string().default(''), status: z.enum(['passed', 'failed', 'blocked', 'error', 'interrupted']),
   cases: z.array(z.object({ id: z.string(), title: z.string(), status: z.enum(['passed', 'failed', 'flaky', 'blocked', 'skipped', 'error']),
     expected: z.array(z.string()), definedSteps: z.array(z.object({ type: z.string() })).optional(),
     attempts: z.array(z.unknown()), reason: z.string().optional() }).passthrough()),
@@ -104,6 +104,7 @@ const savedAttemptSchema = z.object({
 });
 const savedReportSchema = z.object({
   ...archiveEnvelopeSchema.shape,
+  startedAt: z.string(), finishedAt: z.string(),
   suiteHash: z.string().regex(/^[a-f0-9]{64}$/),
   cases: z.array(z.object({
     id: idSchema, title: z.string(), status: z.enum(['passed', 'failed', 'flaky', 'blocked', 'skipped', 'error']),
