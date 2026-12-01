@@ -7,3 +7,4 @@
 - [External agent handoff](docs/agent-handoff.md): Bundle contract and result-review limits.
 - [CLI and overview](README.md): Setup, commands, and result interpretation.
 - [한국어 안내](README.ko.md): Korean overview.
+- [@ihyeon QA Suite compatibility hub](https://qa.hyeonse.dev/): standalone usage and optional package pairing across all six `@ihyeon` npm packages.
