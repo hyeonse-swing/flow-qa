@@ -1,5 +1,9 @@
 # Releases and verification
 
+## 0.12.1 — keep run history stable when an archive changes
+
+The local UI orders saved runs by the report's recorded finish time and start time. Adding a note or copying an archive leaves the order and pagination unchanged. Undated reports remain available at the end of the list.
+
 ## 0.12.0 — preview failed cases and order reruns by execution time
 
 `flow-qa rerun <saved-run> --dry-run` verifies the saved suite and target, then prints the target name and the failed or errored case IDs. The preview makes no target requests and writes no reports. `reruns` orders children by recorded finish time, start time and run ID. Undated legacy reports remain in the list.

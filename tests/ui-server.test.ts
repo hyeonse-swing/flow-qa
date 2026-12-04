@@ -699,7 +699,7 @@ test('run accepts one immutable snapshot, stop aborts it, and history/report com
   } finally { await app.close(); }
 });
 
-test('run history searches beyond state, paginates by mtime and UUID, and skips unsafe records', async () => {
+test('run history paginates by recorded time even when archives are edited or copied', async () => {
   let actions = 0;
   const app = await fixture({ workspace: '', run: async () => { actions++; throw new Error('Unexpected run.'); },
     plan: async () => { actions++; throw new Error('Unexpected plan.'); } });
@@ -709,16 +709,18 @@ test('run history searches beyond state, paginates by mtime and UUID, and skips 
     const root = path.join(app.workspace, '.flowqa', 'runs');
     const baseTime = Date.UTC(2026, 9, 1);
     const statuses: QAReport['status'][] = ['passed', 'failed', 'blocked', 'error', 'interrupted'];
-    const records: { id: string; mtime: number; status: QAReport['status'] }[] = [];
+    const records: { id: string; time: number; status: QAReport['status'] }[] = [];
     const idsByIndex: string[] = [];
     const relatedParent = randomUUID();
     const otherParent = randomUUID();
     const saveRun = async (id: string, index: number, status: QAReport['status'], suiteId = suite.id, targetName = 'demo') => {
       const runDir = path.join(root, id);
       await mkdir(runDir);
+      const time = index === 69 ? Number.MIN_SAFE_INTEGER : baseTime - Math.floor(index / 2) * 1000;
+      const stamp = index === 69 ? '' : new Date(time).toISOString();
       const report = failureReport({ suite, runId: id, suiteHash: 'hash',
         target: { name: targetName, url: 'https://find-me.example' },
-        startedAt: '2026-10-01T00:00:00.000Z', finishedAt: '2026-10-01T00:01:00.000Z',
+        startedAt: stamp, finishedAt: index === 68 ? '' : stamp,
         blockedReasons: new Map() }, status, 'Search-only error');
       report.suiteId = suiteId;
       if ([1, 19, 62].includes(index)) report.parentRunId = relatedParent;
@@ -726,9 +728,9 @@ test('run history searches beyond state, paginates by mtime and UUID, and skips 
       report.cases[0]!.title = 'Search-only title';
       if (index === 0) { report.cases[0]!.status = 'flaky'; report.cases[1]!.status = 'passed'; }
       await writeFile(path.join(runDir, 'qa-report.json'), JSON.stringify(report));
-      const mtime = baseTime - Math.floor(index / 2) * 1000;
-      await utimes(runDir, new Date(mtime), new Date(mtime));
-      return { id, mtime: (await stat(runDir)).mtimeMs, status };
+      const misleading = new Date(baseTime + index * 1000);
+      await utimes(runDir, misleading, misleading);
+      return { id, time, status };
     };
     for (let index = 0; index < 70; index++) {
       const id = randomUUID();
@@ -758,8 +760,8 @@ test('run history searches beyond state, paginates by mtime and UUID, and skips 
     await mkdir(path.join(root, 'not-a-run-id'));
     await writeFile(path.join(root, 'not-a-run-id', 'qa-report.json'), await readFile(path.join(root, records[0]!.id, 'qa-report.json')));
 
-    records.sort((a, b) => b.mtime - a.mtime || (a.id < b.id ? -1 : 1));
-    assert.equal(records[16]!.mtime, records[17]!.mtime, 'The first page ends inside an equal-mtime pair.');
+    records.sort((a, b) => b.time - a.time || (a.id < b.id ? -1 : 1));
+    assert.equal(records[16]!.time, records[17]!.time, 'The first page ends inside an equal-time pair.');
     const expectedIds = records.map((record) => record.id);
     const reportBefore = await readFile(path.join(root, records[0]!.id, 'qa-report.json'));
     const configBefore = await readFile(path.join(app.workspace, 'flowqa.config.json'));
@@ -779,12 +781,19 @@ test('run history searches beyond state, paginates by mtime and UUID, and skips 
     assert.equal(current.lastRunId, expectedIds[0]);
     assert.equal(defaultPage.runs.find((run) => run.runId === idsByIndex[0])?.passedCount, 2);
     assert.ok(defaultPage.nextCursor);
-    const legacyCursor = JSON.parse(Buffer.from(defaultPage.nextCursor, 'base64url').toString('utf8')) as { filterHash: string };
-    assert.equal(legacyCursor.filterHash, sha256(JSON.stringify(['', ''])),
+    const cursorData = JSON.parse(Buffer.from(defaultPage.nextCursor, 'base64url').toString('utf8')) as { filterHash: string };
+    assert.equal(cursorData.filterHash, sha256(JSON.stringify(['', ''])),
       'Unrelated run-history cursors retain their previous filter hash.');
 
     const firstPage = await getPage('?limit=17');
     assert.deepEqual(firstPage.runs.map((run) => run.runId), expectedIds.slice(0, 17));
+    const legacyCursor = Buffer.from(JSON.stringify({
+      version: 1, id: expectedIds[16], mtime: baseTime, filterHash: cursorData.filterHash,
+    })).toString('base64url');
+    assert.deepEqual((await getPage(`?limit=2&cursor=${legacyCursor}`)).runs.map(run => run.runId), expectedIds.slice(17, 19));
+    await writeFile(path.join(root, expectedIds.at(-1)!, 'notes.txt'), 'Added a note to an older run.');
+    await utimes(path.join(root, expectedIds[34]!), new Date(), new Date());
+    assert.deepEqual((await getPage()).runs.map(run => run.runId), expectedIds.slice(0, 50));
     const newRun = await saveRun(randomUUID(), -2, 'passed');
     assert.equal((await state(app.server)).lastRunId, newRun.id);
     const seen = [...firstPage.runs.map((run) => run.runId)];
