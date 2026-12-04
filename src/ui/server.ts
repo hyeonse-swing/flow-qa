@@ -14,15 +14,15 @@ import { EvidenceError, readEvidence } from './evidence.ts';
 import { buildPlanningPrompt, planFlow, PlannerError } from '../planner.ts';
 import { MAX_SAVED_REPORT_BYTES, RUN_ID, parseArchivedReportEnvelope, renderSavedMarkdown, type QAReport } from '../report.ts';
 import { prepareRerunSelection } from '../rerun.ts';
+import { isSavedCaseFile, savedCaseFilePath, savedCaseFiles } from '../saved-suites.ts';
 import { compareReports, ComparisonError, renderComparisonMarkdown } from '../run-comparison.ts';
 import { configSchema, idSchema, modelSchema, suiteSchema, targetSchema, type Config, type PlannerConnection, type Suite } from '../schema.ts';
 import { registrationTarget, targetFingerprint } from '../targets.ts';
-import { CONFIG_FILE, sha256, withConfigLock } from '../workspace.ts';
+import { CONFIG_FILE, MAX_SUITE_BYTES, readSuiteText, sha256, SuiteSizeError, withConfigLock } from '../workspace.ts';
 
 const MAX_BODY = 256 * 1024;
 const MAX_FLOW = 128 * 1024;
 const MAX_CONFIG = 256 * 1024;
-const MAX_SUITE = 1024 * 1024; // Includes indentation added when saving validated request data.
 const MAX_REPORT = MAX_SAVED_REPORT_BYTES;
 const MAX_STATIC = 4 * 1024 * 1024;
 const PLAN_TIMEOUT_MS = 65_000;
@@ -335,22 +335,31 @@ export async function startUIServer(options: UIServerOptions): Promise<UIServerH
     }
     return compileSuite(suite, target);
   }
+  async function savedSuite(root: string, file: string): Promise<Suite> {
+    if (!isSavedCaseFile(file)) invalid('Invalid file name.');
+    const entry = await savedCaseFilePath(root, file);
+    if (!entry) notFound();
+    try { return parse(suiteSchema, jsonObject(await readSuiteText(entry, true))); }
+    catch (error) {
+      if (error instanceof SuiteSizeError) throw new HTTPError(413, error.message);
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') notFound();
+      throw error;
+    }
+  }
   async function getSuite(file: string, verify = false, targetName?: string): Promise<{ suite: Suite; suiteHash: string; script: string; flow?: string }> {
-    safeBasename(file, '.json');
     const root = await directory(['cases']);
     if (!root) notFound();
-    const suite = parse(suiteSchema, jsonObject(await readRegular(root, file, MAX_SUITE)));
+    const suite = await savedSuite(root, file);
     const flow = await readSource(suite, verify);
     return { suite, suiteHash: sha256(JSON.stringify(suite)), script: await compileForTarget(suite, targetName), ...(flow === undefined ? {} : { flow }) };
   }
   async function suites() {
     const root = await directory(['cases']);
     if (!root) return [];
-    const files = (await readdir(root)).filter((name) => FILE_NAME.test(name) && !name.includes('..') && name.endsWith('.json'));
     const summaries: { file: string; id: string; title: string; caseCount: number; questionCount: number }[] = [];
-    for (const file of files) {
+    for await (const file of savedCaseFiles(root)) {
       try {
-        const suite = parse(suiteSchema, jsonObject(await readRegular(root, file, MAX_SUITE)));
+        const suite = await savedSuite(root, file);
         sourceName(suite, workspaceFlowRoots);
         summaries.push({ file, id: suite.id, title: suite.title, caseCount: suite.cases.length,
           questionCount: suite.cases.reduce((count, testCase) => count + testCase.questions.length, 0) });
@@ -696,7 +705,7 @@ export async function startUIServer(options: UIServerOptions): Promise<UIServerH
           ? suiteSchema.parse({ ...inputSuite, source: { file: `flows/${source.file}`, sha256: sha256(source.flow) } })
           : inputSuite;
         const content = `${JSON.stringify(suite, null, 2)}\n`;
-        if (Buffer.byteLength(content) > MAX_SUITE) throw new HTTPError(413, 'The saved case file is too large.');
+        if (Buffer.byteLength(content) > MAX_SUITE_BYTES) throw new HTTPError(413, 'The saved case file is too large.');
         const casesRoot = await directory(['cases'], true);
         if (!casesRoot) throw new HTTPError(500, 'Could not prepare the cases directory.');
         if (source) {

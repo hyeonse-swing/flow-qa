@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtemp, mkdir, readFile, readdir, realpath, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, readdir, realpath, rm, stat, symlink, truncate, utimes, writeFile } from 'node:fs/promises';
 import { createServer, request } from 'node:http';
 import { createConnection } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -17,7 +17,7 @@ import { selectCases } from '../src/case-selection.ts';
 import { targetFingerprint } from '../src/targets.ts';
 import { suiteSchema, type Config, type Suite } from '../src/schema.ts';
 import { startUIServer, type UIServerHandle } from '../src/ui/server.ts';
-import { initWorkspace, readConfig, readSuite, sha256 } from '../src/workspace.ts';
+import { initWorkspace, MAX_SUITE_BYTES, readConfig, readSuite, sha256 } from '../src/workspace.ts';
 
 const runCli = promisify(execFile);
 const cli = fileURLToPath(new URL('../bin/flow-qa.mjs', import.meta.url));
@@ -344,6 +344,42 @@ test('a valid large suite can be listed and reopened after saving', async () => 
     assert.equal(reopened.status, 200);
     assert.deepEqual((await reopened.json() as { suite: Suite }).suite, suite);
     assert.ok((await state(app.server)).suites.some(item => item.file === file && item.caseCount === 88));
+  } finally { await app.close(); }
+});
+
+test('UI opens and prepares a rerun for a nested CLI suite larger than 1 MiB', async () => {
+  const app = await fixture();
+  try {
+    const suite = { ...await readSuite(path.join(app.workspace, 'cases', 'task-flow.json')), id: 'nested' };
+    const file = 'checkout/mobile/checkout.json';
+    const casesRoot = path.join(app.workspace, 'cases');
+    const localFile = path.join(casesRoot, file);
+    await mkdir(path.dirname(localFile), { recursive: true });
+    await writeFile(localFile, `${JSON.stringify(suite)}${' '.repeat(1024 * 1024)}`);
+    await symlink(path.join(casesRoot, 'checkout'), path.join(casesRoot, 'linked'), 'junction');
+    assert.equal((await fetch(`${app.server.url}/api/suite?file=linked/mobile/checkout.json`)).status, 404);
+    assert.equal((await fetch(`${app.server.url}/api/suite?file=checkout%5Cmobile%5Ccheckout.json`)).status, 400);
+    assert.equal(await reviewedSuiteHash(app.server, file), sha256(JSON.stringify(suite)));
+    assert.deepEqual((await state(app.server)).suites.filter(item => item.id === suite.id).map(item => item.file), [file]);
+
+    const runId = randomUUID();
+    const runDir = path.join(app.workspace, '.flowqa', 'runs', runId);
+    const now = new Date().toISOString();
+    const report = failureReport({ suite, runId, suiteHash: sha256(`${JSON.stringify(suite, null, 2)}\n`),
+      target: { name: 'demo', url: 'http://127.0.0.1:4178' },
+      startedAt: now, finishedAt: now, blockedReasons: new Map(),
+    }, 'failed', 'Any failure');
+    report.cases[0]!.status = 'failed';
+    await mkdir(runDir, { recursive: true });
+    await writeFile(path.join(runDir, 'qa-report.json'), JSON.stringify(report));
+    const prepared = await fetch(`${app.server.url}/api/rerun?runId=${runId}`);
+    assert.equal(prepared.status, 200);
+    assert.equal((await prepared.json() as { file: string }).file, file);
+
+    await truncate(localFile, MAX_SUITE_BYTES + 1);
+    const oversized = await fetch(`${app.server.url}/api/suite?file=${encodeURIComponent(file)}`);
+    assert.equal(oversized.status, 413);
+    assert.match((await oversized.json() as { error: string }).error, /16 MiB limit/);
   } finally { await app.close(); }
 });
 

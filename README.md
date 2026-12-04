@@ -86,6 +86,8 @@ Direct reruns are ordered by their saved finish and start times. Add `--dry-run`
 
 Run `flow-qa rerun .flowqa/runs/<original-run-id> --workspace my-qa` to execute only its failed and errored cases against the original registered target. The new report records the original run ID, so `reruns` and `compare` can show what changed. A report with no failed or errored cases prints a message and exits successfully without creating another run. If the saved cases, source flow, or target changed, the command stops before starting a run. Each case must establish its own starting state.
 
+Keep rerunnable case JSON in the workspace's `cases/` tree, for example `cases/checkout/refunds.json`. CLI commands and the UI case library accept case files up to 16 MiB. When a full run and a partial rerun have the same suite hash and target, `compare` includes authored-step differences for cases recorded in both reports and marks unselected cases as `not included`.
+
 From `0.8.0`, **Detailed report** supports case/error-text search, status filters, and **Failed/error only**. Use **At least 2 attempts** (0.8.7) to see only cases with multiple recorded attempts. Counts distinguish displayed matches from all recorded cases. Markdown/JSON downloads and failed/error preparation retain the full report scope. To save just the filtered IDs in the displayed order, choose **Download visible case IDs** (0.8.6). See [report case exploration](docs/ui.md#explore-cases-in-a-report).
 
 ## Compare recorded runs

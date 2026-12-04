@@ -1,5 +1,9 @@
 # Releases and verification
 
+## 0.12.2 — reopen nested case files and compare partial reruns
+
+The CLI and local UI find cases in subfolders of `cases/` while keeping saved suite, source, and target checks. Case files up to 16 MiB can be opened and rerun, including suites larger than 1 MiB written by the CLI. Comparisons show the first differing authored step for common cases when the suite and target match, even when a rerun omitted other cases.
+
 ## 0.12.1 — keep run history stable when an archive changes
 
 The local UI orders saved runs by the report's recorded finish time and start time. Adding a note or copying an archive leaves the order and pagination unchanged. Undated reports remain available at the end of the list.
