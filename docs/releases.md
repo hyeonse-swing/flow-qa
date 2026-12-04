@@ -1,5 +1,9 @@
 # Releases and verification
 
+## 0.12.3 — tap the visible element in legacy iPhone simulator layouts
+
+On a local portrait simulator, deterministic clicks now convert legacy 320×480 app coordinates to the visible position when the window, display and element geometry identify the offset. Full-screen apps retain the usual element tap. The simulator regression runs the same UIKit fixture in both modes and verifies the state after each of two taps.
+
 ## 0.12.2 — reopen nested case files and compare partial reruns
 
 The CLI and local UI find cases in subfolders of `cases/` while keeping saved suite, source, and target checks. Case files up to 16 MiB can be opened and rerun, including suites larger than 1 MiB written by the CLI. Comparisons show the first differing authored step for common cases when the suite and target match, even when a rerun omitted other cases.
