@@ -23,6 +23,8 @@ const ANDROID_EMULATOR = /^emulator-\d+$/;
 const activeDevices = new Set<string>();
 const execFileAsync = promisify(execFile);
 
+export function isIosSimulatorId(value: string): boolean { return IOS_UDID.test(value); }
+
 // agent-device's --device name lookup is case-insensitive and treats _ as a space.
 const normalizedName = (value: string): string => value.replaceAll('_', ' ').replace(/\s+/g, ' ').trim().toLowerCase();
 
@@ -65,7 +67,7 @@ export async function mobileReadiness(target: MobileTarget, listDevices: ListMob
   // The installed mobile engine recognizes only simulator UDIDs and emulator
   // serials as IDs. Other identifiers must be passed as an unambiguous name.
   const nativeId = target.platform === 'ios' ? selected.identifiers?.udid ?? selected.id : selected.identifiers?.serial ?? selected.id;
-  const acceptsId = target.platform === 'ios' ? IOS_UDID.test(nativeId) : ANDROID_EMULATOR.test(nativeId);
+  const acceptsId = target.platform === 'ios' ? isIosSimulatorId(nativeId) : ANDROID_EMULATOR.test(nativeId);
   const sdkDevice = acceptsId ? nativeId : selected.name;
   if (!sdkDevice || (!acceptsId && platformDevices.filter((device) => normalizedName(device.name) === normalizedName(selected.name)).length > 1)) {
     return { ready: false, reason: 'Selected mobile device cannot be uniquely addressed by this runtime.' };
@@ -75,7 +77,7 @@ export async function mobileReadiness(target: MobileTarget, listDevices: ListMob
 
 /** Check only virtual devices whose installed apps can be queried without launching the app. */
 export const checkMobileApp: CheckMobileApp = async (target, sdkDevice) => {
-  if (target.platform === 'ios' && IOS_UDID.test(sdkDevice)) {
+  if (target.platform === 'ios' && isIosSimulatorId(sdkDevice)) {
     try {
       await execFileAsync('xcrun', ['simctl', 'get_app_container', sdkDevice, target.bundleId, 'app'], { timeout: 10_000, maxBuffer: 64 * 1024 });
       return 'installed';

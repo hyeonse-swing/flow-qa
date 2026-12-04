@@ -104,7 +104,7 @@ CLI에서는 `flow-qa reruns .flowqa/runs/<원본-실행-ID> --workspace my-qa -
 
 CLI에서는 `plan flow.md --platform mobile --prompt-only`로 준비하고, `connect my-ios --platform ios --bundle-id com.example.app --device "QA iPhone"`으로 연결합니다. 예시의 앱과 기기 이름은 본인 환경으로 바꾸세요. 기존 웹 대상과 케이스도 유지됩니다. 준비 환경과 모바일 단계·검증 범위는 [모바일 가이드](docs/mobile.md)를 참고하세요.
 
-iOS 18.6 시뮬레이터에서 상하 여백이 생기는 레거시 UIKit 앱은 접근성 요소의 좌표와 실제 화면 위치가 어긋날 수 있습니다. 앱을 수정할 수 있다면 시작 화면을 설정한 전체 화면 빌드로 테스트하고, 탭 다음 단계에서 실제 상태 변화를 검증하세요.
+iPhone 시뮬레이터의 세로 화면에서 320×480 레거시 앱에 상하 여백이 생기면, Flow QA는 요소의 탭 위치를 실제 화면 좌표로 보정합니다. 전체 화면 앱은 기존 요소 탭을 사용합니다. 탭 다음 단계에서 실제 상태 변화를 확인할 수 있습니다.
 
 ## 설계 원칙과 결과 해석
 

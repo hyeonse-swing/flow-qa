@@ -6,7 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { selectCases } from './case-selection.ts';
 import { compileSuiteWithStepMap, type CompiledStepMap } from './compiler.ts';
-import { acquireMobileDevice, checkMobileApp, mobileReadiness, type CheckMobileApp, type ListMobileDevices } from './mobile-runtime.ts';
+import { acquireMobileDevice, checkMobileApp, isIosSimulatorId, mobileReadiness, type CheckMobileApp, type ListMobileDevices } from './mobile-runtime.ts';
 import { failureReport, normalizeReport1, renderMarkdown, stoppedReport, type QAReport } from './report.ts';
 import { configSchema, suiteSchema, type Config, type Suite, type Target } from './schema.ts';
 import { reportTarget, targetKind, type ReportTarget } from './targets.ts';
@@ -61,6 +61,11 @@ function generatedConfig(suite: Suite, config: Config, targetName: string, agent
     if (agentAvailable) lines.push(`import { mobileTools } from ${JSON.stringify(packageModule('@e2e-dev/mobile/tools'))};`);
     lines.push(`const engine = mobile({ platform: ${JSON.stringify(target.platform)}, device: ${JSON.stringify(sdkDevice ?? target.device)}, session: ${JSON.stringify(runId)} });`);
   }
+  const iosSimulator = mobile && target.platform === 'ios' && process.platform === 'darwin' && isIosSimulatorId(sdkDevice ?? target.device);
+  if (iosSimulator) {
+    lines.push(`import { withIosSimulatorTaps } from ${JSON.stringify(new URL(import.meta.url.endsWith('.ts') ? './ios-simulator-tap.ts' : './ios-simulator-tap.js', import.meta.url).href)};`);
+    lines.push(`const targetEngine = withIosSimulatorTaps(engine, ${JSON.stringify(runId)}, ${JSON.stringify(target.bundleId)});`);
+  }
   if (agentAvailable) lines.push(`import { createOpenAICompatible } from ${JSON.stringify(packageModule('@ai-sdk/openai-compatible'))};`);
   const agent = config.agent;
   const agents = agentAvailable && agent ? `,
@@ -71,7 +76,7 @@ function generatedConfig(suite: Suite, config: Config, targetName: string, agent
     ${agent.apiKeyEnv ? `apiKey: process.env[${JSON.stringify(agent.apiKeyEnv)}],` : ''}
   }).chatModel(${JSON.stringify(agent.model)})${mobile ? ', tools: mobileTools(engine)' : ''} } }` : '';
   const targetConfig = mobile
-    ? `{ name: ${JSON.stringify(targetName)}, engine, app: { bundleId: ${JSON.stringify(target.bundleId)} } }`
+    ? `{ name: ${JSON.stringify(targetName)}, engine: ${iosSimulator ? 'targetEngine' : 'engine'}, app: { bundleId: ${JSON.stringify(target.bundleId)} } }`
     : `{ name: ${JSON.stringify(targetName)}, engine: web(), app: { url: ${JSON.stringify(target.url)} } }`;
   lines.push(`export default {
   projectId: ${JSON.stringify(suite.id)},
