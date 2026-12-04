@@ -31,11 +31,16 @@ const BROWSER_INSTALL_COMMAND = 'flow-qa browser install';
 const RUN_STATUSES = new Set<QAReport['status']>(['passed', 'failed', 'blocked', 'error', 'interrupted']);
 const RUN_HISTORY_LIMIT = 50;
 const RUN_CURSOR_MAX_LENGTH = 512;
-const runCursorSchema = z.object({
+const legacyRunCursor = z.object({
   version: z.literal(1), mtime: z.number().finite().nonnegative(), id: z.string().regex(RUN_ID),
   filterHash: z.string().regex(/^[0-9a-f]{64}$/),
 }).strict();
-type RunCandidate = { id: string; mtime: number };
+const runCursorSchema = z.discriminatedUnion('version', [legacyRunCursor, z.object({
+  version: z.literal(2), finished: z.number().finite(), started: z.number().finite(), id: z.string().regex(RUN_ID),
+  filterHash: z.string().regex(/^[0-9a-f]{64}$/),
+}).strict()]);
+type RunCursor = z.infer<typeof runCursorSchema>;
+type RunCandidate = { id: string; finished: number; started: number };
 type RunSummary = { runId: string; suiteId: string; status: QAReport['status']; startedAt: string; finishedAt: string;
   caseCount: number; passedCount: number; target: QAReport['target']; selection?: QAReport['selection']; parentRunId?: string };
 const FILE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,159}$/;
@@ -79,17 +84,28 @@ function runFilterHash(query: string, status: string, parentRunId: string): stri
 }
 // The cursor is independent of page size, so clients may change limit between pages.
 function encodeRunCursor(candidate: RunCandidate, filterHash: string): string {
-  return Buffer.from(JSON.stringify({ version: 1, mtime: candidate.mtime, id: candidate.id, filterHash })).toString('base64url');
+  return Buffer.from(JSON.stringify({ version: 2, ...candidate, filterHash })).toString('base64url');
 }
-function decodeRunCursor(value: string, filterHash: string): RunCandidate {
+function decodeRunCursor(value: string, filterHash: string): RunCursor {
   if (value.length === 0 || value.length > RUN_CURSOR_MAX_LENGTH || !/^[A-Za-z0-9_-]+$/.test(value)) invalid('Invalid run cursor.');
   try {
     const bytes = Buffer.from(value, 'base64url');
     if (bytes.toString('base64url') !== value) invalid('Invalid run cursor.');
     const parsed = runCursorSchema.safeParse(JSON.parse(bytes.toString('utf8')) as unknown);
     if (!parsed.success || parsed.data.filterHash !== filterHash) invalid('Invalid run cursor.');
-    return { id: parsed.data.id, mtime: parsed.data.mtime };
+    return parsed.data;
   } catch { return invalid('Invalid run cursor.'); }
+}
+
+function compareRunCandidates(a: RunCandidate, b: RunCandidate) {
+  return b.finished - a.finished || b.started - a.started || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+}
+
+function runSortKey(summary: RunSummary): RunCandidate {
+  const startTime = Date.parse(summary.startedAt);
+  const finishTime = Date.parse(summary.finishedAt);
+  const started = Number.isFinite(startTime) ? startTime : Number.MIN_SAFE_INTEGER;
+  return { id: summary.runId, started, finished: Number.isFinite(finishTime) ? finishTime : started };
 }
 const SCHEMA_FIELDS = new Set([
   'suite', 'schemaVersion', 'id', 'title', 'source', 'file', 'sha256', 'requirements', 'cases',
@@ -358,11 +374,15 @@ export async function startUIServer(options: UIServerOptions): Promise<UIServerH
   }
   async function report(runId: string, includeMarkdown: boolean, locale: Locale = 'en'): Promise<{ report: QAReport; markdown?: string }> {
     const dir = await runDirectory(runId);
-    const raw = parseArchivedReportEnvelope(jsonObject(await readRegular(dir, 'qa-report.json', MAX_REPORT)));
-    if (!raw || raw.runId !== runId) notFound();
+    const raw = await readRunReport(dir, runId);
     let markdown = includeMarkdown ? await readRegular(dir, 'qa-report.md', MAX_REPORT) : undefined;
     if (markdown !== undefined) markdown = renderSavedMarkdown(raw, markdown, locale);
-    return { report: raw as QAReport, ...(markdown === undefined ? {} : { markdown }) };
+    return { report: raw, ...(markdown === undefined ? {} : { markdown }) };
+  }
+  async function readRunReport(dir: string, runId: string): Promise<QAReport> {
+    const raw = parseArchivedReportEnvelope(jsonObject(await readRegular(dir, 'qa-report.json', MAX_REPORT)));
+    if (!raw || raw.runId !== runId) notFound();
+    return raw as QAReport;
   }
   async function preparedRerun(runId: string) {
     const { report: previous } = await report(runId, false);
@@ -391,19 +411,6 @@ export async function startUIServer(options: UIServerOptions): Promise<UIServerH
       throw new HTTPError(409, (error as Error).message);
     }
   }
-  async function runCandidates(): Promise<RunCandidate[]> {
-    const root = await directory(['.flowqa', 'runs']);
-    if (!root) return [];
-    const candidates: RunCandidate[] = [];
-    for (const id of await readdir(root)) {
-      if (!RUN_ID.test(id)) continue;
-      try {
-        const info = await lstat(path.join(root, id));
-        if (info.isDirectory() && !info.isSymbolicLink()) candidates.push({ id, mtime: info.mtimeMs });
-      } catch { /* incomplete run */ }
-    }
-    return candidates.sort((a, b) => b.mtime - a.mtime || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-  }
   function runSummary(item: QAReport): RunSummary {
     return { runId: item.runId, suiteId: item.suiteId, status: item.status, startedAt: item.startedAt,
       finishedAt: item.finishedAt, caseCount: item.cases.length,
@@ -411,21 +418,32 @@ export async function startUIServer(options: UIServerOptions): Promise<UIServerH
       target: item.target, ...(item.selection ? { selection: item.selection } : {}),
       ...(item.parentRunId ? { parentRunId: item.parentRunId } : {}) };
   }
-  async function runSummaries(limit: number, query = '', status = '', after?: RunCandidate,
+  const summaryCache = new Map<string, { fingerprint: string; summary: RunSummary }>();
+  async function runSummaries(limit: number, query = '', status = '', after?: RunCursor,
     parentRunId = ''): Promise<{ candidate: RunCandidate; summary: RunSummary }[]> {
+    const root = await directory(['.flowqa', 'runs']);
     const history: { candidate: RunCandidate; summary: RunSummary }[] = [];
-    for (const candidate of await runCandidates()) {
-      if (after && (candidate.mtime > after.mtime || (candidate.mtime === after.mtime && candidate.id <= after.id))) continue;
+    const ids = new Set(root ? (await readdir(root)).filter(id => RUN_ID.test(id)) : []);
+    for (const id of summaryCache.keys()) if (!ids.has(id)) summaryCache.delete(id);
+    for (const id of ids) {
       try {
-        const { report: item } = await report(candidate.id, false);
-        if (parentRunId && item.parentRunId !== parentRunId) continue;
-        if (status && item.status !== status) continue;
-        if (query && ![item.suiteId, item.runId, item.target.name].some((field) => field.toLowerCase().includes(query))) continue;
-        history.push({ candidate, summary: runSummary(item) });
-        if (history.length === limit) break;
-      } catch { /* incomplete or unsafe run */ }
+        const dir = await runDirectory(id);
+        const info = await lstat(path.join(dir, 'qa-report.json'));
+        if (!info.isFile() || info.size > MAX_REPORT) continue;
+        const fingerprint = [info.dev, info.ino, info.size, info.mtimeMs, info.ctimeMs].join(':');
+        const cached = summaryCache.get(id);
+        const summary = cached?.fingerprint === fingerprint ? cached.summary : runSummary(await readRunReport(dir, id));
+        summaryCache.set(id, { fingerprint, summary });
+        if (parentRunId && summary.parentRunId !== parentRunId) continue;
+        if (status && summary.status !== status) continue;
+        if (query && ![summary.suiteId, summary.runId, summary.target.name].some(field => field.toLowerCase().includes(query))) continue;
+        history.push({ candidate: runSortKey(summary), summary });
+      } catch { summaryCache.delete(id); }
     }
-    return history;
+    const anchor = after?.version === 1 ? history.find(row => row.candidate.id === after.id)?.candidate : after;
+    if (after && !anchor) invalid('Invalid run cursor.');
+    history.sort((a, b) => compareRunCandidates(a.candidate, b.candidate));
+    return (anchor ? history.filter(row => compareRunCandidates(row.candidate, anchor) > 0) : history).slice(0, limit);
   }
   function modelState(model: Config['planner'] | Config['agent']) {
     if (!model) return { configured: false, kind: 'openai-compatible' as const, keyReady: false };
