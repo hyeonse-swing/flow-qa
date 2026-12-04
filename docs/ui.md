@@ -62,7 +62,7 @@ From version `0.2.8`, **Expand all cases** and **Collapse all cases** control th
 
 ### Search saved cases
 
-From version `0.2.6`, **Case library** filters saved suites as you type in **Search saved suites**. Search matches part of a title, suite ID, or file name, ignores letter case and surrounding whitespace, and supports Korean text. Clear the field to show all suites. The query stays while navigating, changing language, or receiving updated saved cases; it resets when the page reloads. Search covers the listed top-level case files, not individual steps or source Markdown.
+From version `0.2.6`, **Case library** filters saved suites as you type in **Search saved suites**. Search matches part of a title, suite ID, or file path, ignores letter case and surrounding whitespace, and supports Korean text. Clear the field to show all suites. The query stays while navigating, changing language, or receiving updated saved cases; it resets when the page reloads. From `0.12.2`, the library includes subfolders of `cases/` and opens saved case JSON files up to 16 MiB. The separate browser import form has the request limits described below.
 
 ### Filter run history
 

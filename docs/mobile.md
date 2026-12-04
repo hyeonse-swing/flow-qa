@@ -36,6 +36,8 @@ For an iOS simulator, prepare Xcode, an installed simulator runtime, a booted si
 
 Flow QA does not download SDKs, create or boot simulators, or install application builds. A missing or unavailable selected device blocks the run; a saved target is not evidence of a working device or app. Before a run on a booted iOS simulator or Android emulator, Flow QA also checks whether the configured app ID is installed. A confirmed missing app blocks the run with no test attempts and tells you to install it on that device. On Android emulators, the package query treats an empty response with exit code 1 as missing, matching ADB behavior. If the local app query cannot establish installation, the native engine still runs and its result remains visible; physical devices retain this engine-level check. For physical device IDs that the underlying engine resolves by name, the device name must be unique after case and whitespace normalization; ambiguous selection blocks the run. Chromium is only required for web targets.
 
+On iOS 18.6 Simulator, a UIKit fixture running in legacy letterboxed mode exposed an offset between the coordinates of an accessibility element and its on-screen position. A selector tap in `agent-device` 0.21.35 was dispatched but missed the visible button. Run a full-screen build with a launch screen configured if you control the app, and use a following state assertion to confirm that the tap landed.
+
 ## Native steps
 
 | Step | Behavior |

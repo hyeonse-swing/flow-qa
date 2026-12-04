@@ -13,6 +13,7 @@ import { CaseSelectionError, isReportSelectionValid, selectCases } from './case-
 import { runSuite, type RunSuiteOptions } from './engine.ts';
 import { MAX_SAVED_REPORT_BYTES, RUN_ID, parseArchivedReportEnvelope, renderSavedMarkdown, type QAReport } from './report.ts';
 import { prepareRerunSelection } from './rerun.ts';
+import { savedCaseFilePath, savedCaseFiles } from './saved-suites.ts';
 import { registrationTarget, sameReportTarget, targetLabel, type ReportTarget } from './targets.ts';
 import { compareCaseSteps } from './step-comparison.ts';
 import { createAgentHandoff, reviewAgentHandoff } from './agent-handoff.ts';
@@ -387,10 +388,11 @@ export async function main(args: string[]): Promise<void> {
       const casesRoot = await safeWorkspaceDirectory(canonicalWorkspace, ['cases']);
       const matches: { file: string; suite: Suite }[] = [];
       const flowRoots = [join(canonicalWorkspace, 'flows'), join(workspace, 'flows')];
-      for (const file of await readdir(casesRoot)) {
-        if (!SAFE_CASE_NAME.test(file) || file.includes('..') || !file.endsWith('.json')) continue;
+      for await (const file of savedCaseFiles(casesRoot)) {
         try {
-          const suite = suiteSchema.parse(JSON.parse(await readSafeFile(casesRoot, file, 1024 * 1024)));
+          const path = await savedCaseFilePath(casesRoot, file);
+          if (!path) continue;
+          const suite = await readSuite(path, true);
           savedFlowName(suite, flowRoots);
           if (suite.id === previous.suiteId) matches.push({ file, suite });
         } catch { /* Invalid or unsafe case files are absent from the saved library. */ }
@@ -473,7 +475,9 @@ export async function main(args: string[]): Promise<void> {
         throw new Error(localized(locale, 'A comparison needs two different runs.', '서로 다른 두 실행을 선택해야 합니다.'));
       }
       const sameSelection = JSON.stringify(before.cases.map((item) => item.id).sort()) === JSON.stringify(after.cases.map((item) => item.id).sort());
-      const comparable = before.suiteId === after.suiteId && before.suiteHash === after.suiteHash && sameReportTarget(before.target, after.target) && sameSelection;
+      const sameSuiteAndTarget = before.suiteId === after.suiteId && Boolean(before.suiteHash.trim())
+        && before.suiteHash === after.suiteHash && sameReportTarget(before.target, after.target);
+      const comparable = sameSuiteAndTarget && sameSelection;
       console.log(comparable ? localized(locale, 'Comparing the same suite, target and case selection (check external data state separately)', '동일 명세·대상·케이스 범위 비교 (외부 데이터 상태는 별도 확인)') : localized(locale, 'Suite, target or case selection differs; no direct regression verdict is made.', '명세·대상 또는 케이스 범위가 달라 직접적인 회귀 판정은 하지 않습니다.'));
       if (before.selection || after.selection) console.log(localized(locale, 'This comparison includes selected cases only; omitted cases were not evaluated.', '이 비교에는 선택 실행이 포함되어 있습니다. 미선택 케이스는 검증되지 않았습니다.'));
       const previous = new Map(before.cases.map((item) => [item.id, item]));
@@ -482,7 +486,7 @@ export async function main(args: string[]): Promise<void> {
         const baselineCase = previous.get(id);
         const currentCase = current.get(id);
         console.log(`${safeText(id)}: ${safeText(baselineCase?.status ?? localized(locale, 'not included', '미포함'))} → ${safeText(currentCase?.status ?? localized(locale, 'not included', '미포함'))}`);
-        if (!comparable || !baselineCase || !currentCase) continue;
+        if (!sameSuiteAndTarget || !baselineCase || !currentCase) continue;
         const steps = compareCaseSteps(baselineCase, currentCase, true);
         if (steps.availability !== 'compared') continue;
         const common = steps.lastCommonPassedStepIndex === undefined ? localized(locale, 'none', '없음') : String(steps.lastCommonPassedStepIndex + 1);

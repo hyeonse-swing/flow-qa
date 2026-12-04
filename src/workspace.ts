@@ -6,6 +6,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { configSchema, suiteSchema, type Config, type Suite } from './schema.ts';
 
 export const CONFIG_FILE = 'flowqa.config.json';
+export const MAX_SUITE_BYTES = 16 * 1024 * 1024;
+export const SUITE_SIZE_MESSAGE = 'The case file exceeds the 16 MiB limit.';
 const localConfigWriters = new Map<string, Promise<void>>();
 
 /** Serialize read-modify-write changes from CLI processes and the local UI. */
@@ -80,8 +82,27 @@ export async function readConfig(workspace: string): Promise<Config> {
     throw error;
   }
 }
-export async function readSuite(path: string): Promise<Suite> {
-  return suiteSchema.parse(JSON.parse(await readFile(path, 'utf8')));
+export class SuiteSizeError extends Error {
+  constructor() { super(SUITE_SIZE_MESSAGE); }
+}
+
+export async function readSuiteText(path: string, noFollow = false): Promise<string> {
+  const flags = constants.O_RDONLY | (noFollow && process.platform !== 'win32' ? constants.O_NOFOLLOW : 0);
+  const handle = await open(path, flags);
+  try {
+    const info = await handle.stat();
+    if (!info.isFile()) throw new Error('Invalid case file.');
+    if (info.size > MAX_SUITE_BYTES) throw new SuiteSizeError();
+    const chunks: Buffer[] = [];
+    for await (const chunk of handle.createReadStream({ autoClose: false, end: MAX_SUITE_BYTES })) chunks.push(chunk);
+    const content = Buffer.concat(chunks);
+    if (content.length > MAX_SUITE_BYTES) throw new SuiteSizeError();
+    return content.toString('utf8');
+  } finally { await handle.close(); }
+}
+
+export async function readSuite(path: string, noFollow = false): Promise<Suite> {
+  return suiteSchema.parse(JSON.parse(await readSuiteText(path, noFollow)));
 }
 export async function writeJSON(path: string, data: unknown, exclusive = false): Promise<void> {
   await mkdir(dirname(path), { recursive: true });

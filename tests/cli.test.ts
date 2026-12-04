@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, readFile, writeFile, mkdir, readdir, rename, symlink, utimes } from 'node:fs/promises';
+import { mkdtemp, rm, readFile, writeFile, mkdir, readdir, rename, symlink, truncate, utimes } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { tmpdir } from 'node:os';
@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { playwrightInstallInvocation } from '../src/cli.ts';
 import { failureReport, normalizeReport1 } from '../src/report.ts';
-import { readSuite, sha256 } from '../src/workspace.ts';
+import { MAX_SUITE_BYTES, readSuite, sha256 } from '../src/workspace.ts';
 import type { Suite } from '../src/schema.ts';
 
 const exec = promisify(execFile);
@@ -135,6 +135,22 @@ test('CLI rerun validates saved inputs without starting an unsafe run', async ()
     await writeFile(flowFile, `${originalFlow}Changed`);
     await assert.rejects(qa('rerun', `.flowqa/runs/${originalId}`), /source flow changed/);
     await writeFile(flowFile, originalFlow);
+
+    const caseDirectory = join(workspace, 'cases', 'checkout');
+    const nested = join(caseDirectory, '결제 흐름.json');
+    await mkdir(caseDirectory);
+    await rename(suiteFile, nested);
+    assert.match((await qa('rerun', `.flowqa/runs/${originalId}`, '--dry-run')).stdout, /Cases: TC-002/);
+    await writeFile(nested, `${originalSuite}${' '.repeat(1024 * 1024)}`);
+    assert.match((await qa('validate', nested)).stdout, /3 valid cases/);
+    assert.match((await qa('rerun', `.flowqa/runs/${originalId}`, '--dry-run')).stdout, /Cases: TC-002/);
+    await truncate(nested, MAX_SUITE_BYTES + 1);
+    await assert.rejects(qa('run', nested, '--target', 'demo'), /case file exceeds the 16 MiB limit/i);
+    await writeFile(nested, originalSuite);
+    const outside = join(workspace, 'outside-cases');
+    await rename(caseDirectory, outside);
+    await symlink(outside, caseDirectory, 'junction');
+    await assert.rejects(qa('rerun', `.flowqa/runs/${originalId}`, '--dry-run'), /No saved case file matches/);
 
     const linkedId = randomUUID();
     await symlink(join(runsRoot, originalId), join(runsRoot, linkedId));
@@ -510,6 +526,18 @@ test('CLI compare shows authored step evidence when both saved runs contain veri
     const korean = (await qa('compare', 'before', 'after', '--lang', 'ko')).stdout;
     assert.match(korean, /마지막 공통 성공 단계: 1, 첫 결과 차이 단계: 2/);
     const old = JSON.parse(await readFile(join(dir, 'before', 'qa-report.json'), 'utf8'));
+    const afterPath = join(dir, 'after', 'qa-report.json');
+    const later = JSON.parse(await readFile(afterPath, 'utf8'));
+    old.cases.push({ id: 'C2', status: 'passed' });
+    await writeFile(join(dir, 'before', 'qa-report.json'), JSON.stringify(old));
+    await writeFile(afterPath, JSON.stringify({ ...later, selection: { caseIds: ['C1'], totalCases: 2 } }));
+    const partial = (await qa('compare', 'before', 'after')).stdout;
+    assert.match(partial, /no direct regression verdict/);
+    assert.match(partial, /C2: passed → not included/);
+    assert.match(partial, /Last common passed step: 1; first differing step: 2/);
+    await writeFile(afterPath, JSON.stringify({ ...later, suiteHash: 'b'.repeat(64) }));
+    assert.doesNotMatch((await qa('compare', 'before', 'after')).stdout, /first differing step/);
+    await writeFile(afterPath, JSON.stringify(later));
     delete old.cases[0].definedSteps;
     await writeFile(join(dir, 'before', 'qa-report.json'), JSON.stringify(old));
     const legacy = (await qa('compare', 'before', 'after')).stdout;
