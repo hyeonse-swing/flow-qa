@@ -21,6 +21,10 @@ export interface RunSuiteOptions {
   /** The verified run used to prepare this exact case selection. */
   parentRunId?: string;
   signal?: AbortSignal;
+  /** @internal Record attempt media for a local journey report. */
+  recordVideo?: boolean;
+  /** @internal Maximum wait for an assertion during a target handoff. */
+  assertionTimeoutMs?: number;
   /** @internal A read-only inventory seam for device-free tests. */
   listMobileDevices?: ListMobileDevices;
   /** @internal A read-only installed-app seam for device-free tests. */
@@ -50,7 +54,8 @@ function compiledTest(suite: Suite, target: Target): { source: string; stepMap: 
     .replace("from 'e2e'", `from ${JSON.stringify(packageModule('e2e'))}`) };
 }
 
-function generatedConfig(suite: Suite, config: Config, targetName: string, agentAvailable: boolean, runId: string, sdkDevice?: string): string {
+function generatedConfig(suite: Suite, config: Config, options: RunSuiteOptions, agentAvailable: boolean, runId: string, sdkDevice?: string): string {
+  const { targetName, recordVideo, assertionTimeoutMs = 3_000 } = options;
   const target = config.targets[targetName];
   if (!target) throw new Error(`Target not found: ${targetName}`);
   const mobile = target.kind === 'mobile';
@@ -86,9 +91,9 @@ function generatedConfig(suite: Suite, config: Config, targetName: string, agent
   reporters: ['list'],
   workers: 1,
   cache: 'off',
-  trace: 'off',
+  trace: 'off',${recordVideo ? "\n  video: 'on'," : ''}
   timeout: ${config.timeoutMs},
-  assertionTimeout: ${Math.min(3_000, config.timeoutMs)},
+  assertionTimeout: ${Math.min(assertionTimeoutMs, config.timeoutMs)},
   retries: ${config.retries}${agents}
 };`);
   return `${lines.join('\n')}\n`;
@@ -98,7 +103,7 @@ function wholeRunLimit(caseCount: number, timeoutMs: number, retries: number): n
   return Math.min(30 * 60_000, Math.max(90_000, caseCount * (timeoutMs + 5_000) * (retries + 1) + 60_000));
 }
 
-async function ownedDirectory(parent: string, name: string): Promise<string> {
+export async function ownedDirectory(parent: string, name: string): Promise<string> {
   const directory = path.join(parent, name);
   try { await mkdir(directory, { mode: 0o700 }); }
   catch (error) {
@@ -251,7 +256,7 @@ export async function runSuite(options: RunSuiteOptions): Promise<RunSuiteResult
     stepMap = compiled.stepMap;
     await writeFile(testFile, compiled.source, { mode: 0o600 });
     await writeFile(path.join(runDir, 'step-map.json'), `${JSON.stringify({ ...stepMap, suiteHash }, null, 2)}\n`, { mode: 0o600 });
-    await writeFile(configFile, generatedConfig(suite, config, options.targetName, agentAvailable, runId, sdkDevice), { mode: 0o600 });
+    await writeFile(configFile, generatedConfig(suite, config, options, agentAvailable, runId, sdkDevice), { mode: 0o600 });
     if (options.signal?.aborted) {
       report = failureReport(context(), 'interrupted', 'An interrupt signal arrived before the run started.');
     } else if (runnable.length === 0) {
