@@ -6,11 +6,12 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { localeFromEnv, localized, localizeProductMessage, type Locale } from './i18n.ts';
 import { configSchema, idSchema, modelSchema, suiteSchema, targetSchema, type Suite } from './schema.ts';
-import { initWorkspace, readConfig, readSuite, sha256, verifySuiteSource, withConfigLock, writeConfig, writeJSON } from './workspace.ts';
+import { initWorkspace, readConfig, readSuite, readSuiteText, sha256, verifySuiteSource, withConfigLock, writeConfig, writeJSON } from './workspace.ts';
 import { buildPlanningPrompt, planFlow } from './planner.ts';
 import { compileSuite } from './compiler.ts';
 import { CaseSelectionError, isReportSelectionValid, selectCases } from './case-selection.ts';
 import { runSuite, type RunSuiteOptions } from './engine.ts';
+import { runJourney } from './journey.ts';
 import { MAX_SAVED_REPORT_BYTES, RUN_ID, parseArchivedReportEnvelope, renderSavedMarkdown, type QAReport } from './report.ts';
 import { prepareRerunSelection } from './rerun.ts';
 import { savedCaseFilePath, savedCaseFiles } from './saved-suites.ts';
@@ -36,6 +37,8 @@ Usage: flow-qa <command> [arguments] [options]
                                       Generate target-aware e2e code (without --target: target-neutral)
   run <cases.json> --target <name>     Run against a registered target and save a QA report
       [--case <id> ...]               Run only the selected case IDs (repeat --case for more)
+  journey <suite.json> [--record] [--out directory]
+                                      Run one case across multiple registered targets
   agent-handoff <cases.json> --target <name> [--case <id> ...] [--out directory]
                                       Prepare an unrun bundle for an external browser agent
   agent-review <handoff-dir> <result.json>
@@ -69,6 +72,8 @@ Local example: flow-qa ui --demo
                                       대상별 e2e 코드 생성 (--target 생략 시 대상 중립)
   run <cases.json> --target <name>     연결한 대상에서 실행하고 QA 리포트 저장
       [--case <id> ...]               선택한 케이스만 실행 (--case를 반복해 여러 개 선택)
+  journey <suite.json> [--record] [--out directory]
+                                      여러 등록 대상을 오가며 케이스 하나 실행
   agent-handoff <cases.json> --target <name> [--case <id> ...] [--out directory]
                                       외부 브라우저 에이전트에 전달할 미실행 묶음 준비
   agent-review <handoff-dir> <result.json>
@@ -216,7 +221,7 @@ export async function main(args: string[]): Promise<void> {
     const { positionals, values } = parseArgs({ args, allowPositionals: true, strict: true, options: {
       workspace: { type: 'string' }, url: { type: 'string' }, model: { type: 'string' },
       'key-env': { type: 'string' }, out: { type: 'string' }, target: { type: 'string' },
-      case: { type: 'string', multiple: true },
+      case: { type: 'string', multiple: true }, record: { type: 'boolean' },
       platform: { type: 'string' }, 'bundle-id': { type: 'string' }, device: { type: 'string' },
       'prompt-only': { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
       'dry-run': { type: 'boolean' }, demo: { type: 'boolean' }, port: { type: 'string' }, 'with-deps': { type: 'boolean' }, lang: { type: 'string' },
@@ -233,6 +238,7 @@ export async function main(args: string[]): Promise<void> {
       throw new Error(localized(locale, 'Platform and device options are only supported by connect and plan. See --help.', '플랫폼·기기 옵션은 connect와 plan에서만 사용할 수 있습니다. --help를 참고하세요.'));
     }
     if (values['dry-run'] && command !== 'rerun' || values.case !== undefined && command !== 'run' && command !== 'agent-handoff' || values.demo && command !== 'ui' || values.port && command !== 'ui' ||
+      values.record && command !== 'journey' ||
       values['with-deps'] && (command !== 'browser' || arg !== 'install')) throw new Error(localized(locale, 'This option is not supported for the command. See --help.', '이 명령에서 사용할 수 없는 옵션입니다. --help를 참고하세요.'));
     if (command === 'ui') {
       if (arg || second) throw new Error(localized(locale, 'The ui command does not accept positional arguments.', 'ui 명령에는 위치 인자를 사용할 수 없습니다.'));
@@ -314,6 +320,27 @@ export async function main(args: string[]): Promise<void> {
       const handoff = resolve(workspace, required(arg, localized(locale, 'Handoff directory', '전달 묶음 폴더'), locale));
       const result = resolve(workspace, required(second, localized(locale, 'Agent result file', '에이전트 결과 파일'), locale));
       console.log(await reviewAgentHandoff(handoff, result)); return;
+    }
+    if (command === 'journey') {
+      if (second !== undefined || values.target !== undefined) {
+        throw new Error(localized(locale, 'Journey targets are set in the case file.', '여정의 대상은 케이스 파일에서 지정하세요.'));
+      }
+      const source = resolve(workspace, required(arg, localized(locale, 'Journey file', '여정 파일'), locale));
+      const input: unknown = JSON.parse(await readSuiteText(source));
+      const controller = new AbortController();
+      const interrupt = () => controller.abort();
+      process.once('SIGINT', interrupt); process.once('SIGTERM', interrupt);
+      try {
+        const { report, runDir } = await runJourney(input, {
+          workspace, config: await readConfig(workspace), record: Boolean(values.record), locale, signal: controller.signal,
+          ...(values.out === undefined ? {} : { out: values.out }),
+        });
+        console.log(localized(locale,
+          `Journey result: ${report.status}\nQA report: ${resolve(runDir, 'qa-report.md')}\nRun directory: ${runDir}`,
+          `여정 결과: ${report.status}\nQA 리포트: ${resolve(runDir, 'qa-report.md')}\n실행 폴더: ${runDir}`));
+        process.exitCode = report.status === 'passed' ? 0 : report.status === 'interrupted' ? 130 : 1;
+      } finally { process.off('SIGINT', interrupt); process.off('SIGTERM', interrupt); }
+      return;
     }
     if (command === 'validate' || command === 'generate' || command === 'run' || command === 'agent-handoff') {
       const suitePath = resolve(workspace, required(arg, localized(locale, 'Case file', '케이스 파일'), locale));

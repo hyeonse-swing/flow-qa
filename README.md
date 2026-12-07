@@ -98,6 +98,10 @@ From `0.6.0`, **Run history** searches all valid saved reports by suite ID, run 
 
 In **Run history → Compare two runs**, select two reports from the same suite and target to see passed-to-failed, failed-to-passed, other status changes, unchanged, added, and missing cases. Filter the comparison or download all results as Markdown/JSON. Changed test definitions and incomplete runs carry explicit warnings; observed status changes do not prove a product defect was introduced or fixed. See the [UI guide](docs/ui.md#compare-two-runs).
 
+## Cross-environment journeys
+
+Use `flow-qa journey` for one case that moves between registered web and mobile targets. The report identifies the failing target and step and marks later phases as not run. Add `--record` to capture the execution and hand `suite.json` and `qa-report.json` to Demo Video for an English or Korean captioned MP4. [Journey format and commands](docs/journeys.md)
+
 ## Mobile targets
 
 Version `0.2.0` adds user-configured iOS and Android targets. Choose **Mobile** in the scenario screen to prepare cases before choosing an app. Later, register the platform, installed app's bundle/package ID, and device in **Connections**, then select that target for execution. Saving settings does not install an app or start a test.
