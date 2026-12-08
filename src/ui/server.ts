@@ -600,14 +600,15 @@ export async function startUIServer(options: UIServerOptions): Promise<UIServerH
       const staticFile = STATIC_FILES[url.pathname];
       if (staticFile && !url.search) {
         const assetRoot = path.dirname(staticFile.file);
-        let rootInfo;
-        try { rootInfo = await lstat(assetRoot); }
+        let canonicalRoot: string;
+        try { canonicalRoot = await realpath(assetRoot); }
         catch (error) {
           if ((error as NodeJS.ErrnoException).code === 'ENOENT') notFound();
           throw error;
         }
-        if (!rootInfo.isDirectory() || rootInfo.isSymbolicLink() || await realpath(assetRoot) !== assetRoot) notFound();
-        const content = await readRegularBytes(assetRoot, path.basename(staticFile.file), MAX_STATIC);
+        const rootInfo = await stat(canonicalRoot);
+        if (!rootInfo.isDirectory()) notFound();
+        const content = await readRegularBytes(canonicalRoot, path.basename(staticFile.file), MAX_STATIC);
         response.writeHead(200, { 'Content-Type': staticFile.type }); response.end(content); return;
       }
       notFound();

@@ -67,7 +67,9 @@ export async function withConfigLock<T>(workspace: string, change: () => Promise
       }
       return await change();
     } finally {
-      if (acquired) database.exec('ROLLBACK');
+      if (acquired) {
+        try { database.exec('ROLLBACK'); } catch { /* Preserve original error and ensure close(). */ }
+      }
       database.close();
     }
   } finally {

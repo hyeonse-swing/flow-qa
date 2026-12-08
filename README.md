@@ -41,7 +41,7 @@ npm run demo:smoke
 
 ## Connect your own app
 
-An AI assistant can use the packaged [Flow QA skill](skills/flow-qa/SKILL.md) and [AI guide](docs/ai.md) to review cases and choose a local run or external browser-agent handoff. With a project-local install, copy the complete folder using `mkdir -p .agents/skills && cp -R node_modules/@ihyeon/flow-qa/skills/flow-qa .agents/skills/flow-qa`; then ask your assistant to use the `flow-qa` skill for a specific flow. The copied skill includes its own reference, and the package exposes [llms.txt](llms.txt) for discovery. Use `npx --no-install flow-qa --help` with the local install.
+An AI assistant can use the packaged [Flow QA skill](https://github.com/hyeonse-swing/flow-qa/blob/main/skills/flow-qa/SKILL.md) and [AI guide](https://github.com/hyeonse-swing/flow-qa/blob/main/docs/ai.md) to review cases and choose a local run or external browser-agent handoff. With a project-local install, copy the complete folder using `mkdir -p .agents/skills && cp -R node_modules/@ihyeon/flow-qa/skills/flow-qa .agents/skills/flow-qa`; then ask your assistant to use the `flow-qa` skill for a specific flow. The copied skill includes its own reference, and the package exposes [llms.txt](https://github.com/hyeonse-swing/flow-qa/blob/main/llms.txt) for discovery. Use `npx --no-install flow-qa --help` with the local install.
 
 Start with a test workspace and test data: a run can click and enter text in the connected app.
 
@@ -66,15 +66,15 @@ For authenticated models, add `--key-env FLOW_QA_API_KEY` to the model command a
 
 `flow-qa doctor --workspace my-qa` checks local dependencies and whether configured model-key environment variables are present. It does not print key values or call the model server; a present key does not confirm remote authentication.
 
-To let an external coding agent use **its own browser tools** for an already reviewed web suite, run `flow-qa agent-handoff cases/my-flow.json --target preview --workspace my-qa`. Give the resulting private folder and its `AGENT_PROMPT.md` to the agent. It starts as `not-run`, contains a standalone JSON contract and result template, and makes no model or `e2e` call. After the agent returns observations and evidence files, use `flow-qa agent-review <folder> <result.json>` to check the response. The findings remain labeled as agent-supplied observations, separate from engine-backed reports. See the [handoff guide](docs/agent-handoff.md).
+To let an external coding agent use **its own browser tools** for an already reviewed web suite, run `flow-qa agent-handoff cases/my-flow.json --target preview --workspace my-qa`. Give the resulting private folder and its `AGENT_PROMPT.md` to the agent. It starts as `not-run`, contains a standalone JSON contract and result template, and makes no model or `e2e` call. After the agent returns observations and evidence files, use `flow-qa agent-review <folder> <result.json>` to check the response. The findings remain labeled as agent-supplied observations, separate from engine-backed reports. See the [handoff guide](https://github.com/hyeonse-swing/flow-qa/blob/main/docs/agent-handoff.md).
 
 ## Run selected cases
 
 From `0.4.0`, choose cases under **Scenario → Review, then run → Cases to run**. Every case starts selected. Clear or change the selection, review it, then run against your target. Selecting cases never edits the saved suite or implicitly runs prerequisite cases. Each case must establish its own starting state.
 
-The CLI supports repeated IDs: `flow-qa run cases/task-flow.json --target demo --case TC-001 --case TC-003`. Omit `--case` to run the complete suite. Reports and comparisons label partial runs explicitly; a selected-run pass does not evaluate omitted cases. See the [UI guide](docs/ui.md#run-selected-cases).
+The CLI supports repeated IDs: `flow-qa run cases/task-flow.json --target demo --case TC-001 --case TC-003`. Omit `--case` to run the complete suite. Reports and comparisons label partial runs explicitly; a selected-run pass does not evaluate omitted cases. See the [UI guide](https://github.com/hyeonse-swing/flow-qa/blob/main/docs/ui.md#run-selected-cases).
 
-From `0.5.0`, open a detailed report and choose **Prepare failed/error cases** to load its unchanged saved suite with only `failed` and `error` cases selected. Preparation never starts a run: review the cases and target, then run explicitly. Changed or missing case/source files block preparation; a changed or missing target must be selected again. See [preparing failed cases](docs/ui.md#prepare-failed-cases).
+From `0.5.0`, open a detailed report and choose **Prepare failed/error cases** to load its unchanged saved suite with only `failed` and `error` cases selected. Preparation never starts a run: review the cases and target, then run explicitly. Changed or missing case/source files block preparation; a changed or missing target must be selected again. See [preparing failed cases](https://github.com/hyeonse-swing/flow-qa/blob/main/docs/ui.md#prepare-failed-cases).
 
 When the saved suite, target, and selected cases still match that preparation, the new report records the original run ID. Open or compare the original from the detailed report. If you change those inputs, the new result is saved as an independent run. An unavailable original is identified without hiding the new report.
 
@@ -88,25 +88,25 @@ Run `flow-qa rerun .flowqa/runs/<original-run-id> --workspace my-qa` to execute 
 
 Keep rerunnable case JSON in the workspace's `cases/` tree, for example `cases/checkout/refunds.json`. CLI commands and the UI case library accept case files up to 16 MiB. When a full run and a partial rerun have the same suite hash and target, `compare` includes authored-step differences for cases recorded in both reports and marks unselected cases as `not included`.
 
-From `0.8.0`, **Detailed report** supports case/error-text search, status filters, and **Failed/error only**. Use **At least 2 attempts** (0.8.7) to see only cases with multiple recorded attempts. Counts distinguish displayed matches from all recorded cases. Markdown/JSON downloads and failed/error preparation retain the full report scope. To save just the filtered IDs in the displayed order, choose **Download visible case IDs** (0.8.6). See [report case exploration](docs/ui.md#explore-cases-in-a-report).
+From `0.8.0`, **Detailed report** supports case/error-text search, status filters, and **Failed/error only**. Use **At least 2 attempts** (0.8.7) to see only cases with multiple recorded attempts. Counts distinguish displayed matches from all recorded cases. Markdown/JSON downloads and failed/error preparation retain the full report scope. To save just the filtered IDs in the displayed order, choose **Download visible case IDs** (0.8.6). See [report case exploration](https://github.com/hyeonse-swing/flow-qa/blob/main/docs/ui.md#explore-cases-in-a-report).
 
 ## Compare recorded runs
 
 From `0.10.0`, runs with the same suite definition show the last commonly passed authored step and the first differing observed step for each case. The comparison selects each case's last attempt and identifies later steps that did not run. Earlier reports without verified authored-step links show an explanation alongside the existing case status comparison.
 
-From `0.6.0`, **Run history** searches all valid saved reports by suite ID, run ID, or target name, combined with the run-status filter. Results load 50 at a time; use **Load more** for older results and **Refresh history** to update the list while keeping your filters. Older reports support the same downloads and failed-case preparation. From `0.7.0`, choose **Use as baseline** and **Use as current** on any history rows to compare older runs, retaining the pair through searches and refreshes. See [history search and paging](docs/ui.md#search-run-history).
+From `0.6.0`, **Run history** searches all valid saved reports by suite ID, run ID, or target name, combined with the run-status filter. Results load 50 at a time; use **Load more** for older results and **Refresh history** to update the list while keeping your filters. Older reports support the same downloads and failed-case preparation. From `0.7.0`, choose **Use as baseline** and **Use as current** on any history rows to compare older runs, retaining the pair through searches and refreshes. See [history search and paging](https://github.com/hyeonse-swing/flow-qa/blob/main/docs/ui.md#search-run-history).
 
-In **Run history → Compare two runs**, select two reports from the same suite and target to see passed-to-failed, failed-to-passed, other status changes, unchanged, added, and missing cases. Filter the comparison or download all results as Markdown/JSON. Changed test definitions and incomplete runs carry explicit warnings; observed status changes do not prove a product defect was introduced or fixed. See the [UI guide](docs/ui.md#compare-two-runs).
+In **Run history → Compare two runs**, select two reports from the same suite and target to see passed-to-failed, failed-to-passed, other status changes, unchanged, added, and missing cases. Filter the comparison or download all results as Markdown/JSON. Changed test definitions and incomplete runs carry explicit warnings; observed status changes do not prove a product defect was introduced or fixed. See the [UI guide](https://github.com/hyeonse-swing/flow-qa/blob/main/docs/ui.md#compare-two-runs).
 
 ## Cross-environment journeys
 
-Use `flow-qa journey` for one case that moves between registered web and mobile targets. The report identifies the failing target and step and marks later phases as not run. Add `--record` to capture the execution and hand `suite.json` and `qa-report.json` to Demo Video for an English or Korean captioned MP4. [Journey format and commands](docs/journeys.md)
+Use `flow-qa journey` for one case that moves between registered web and mobile targets. The report identifies the failing target and step and marks later phases as not run. Add `--record` to capture the execution and hand `suite.json` and `qa-report.json` to Demo Video for an English or Korean captioned MP4. [Journey format and commands](https://github.com/hyeonse-swing/flow-qa/blob/main/docs/journeys.md)
 
 ## Mobile targets
 
 Version `0.2.0` adds user-configured iOS and Android targets. Choose **Mobile** in the scenario screen to prepare cases before choosing an app. Later, register the platform, installed app's bundle/package ID, and device in **Connections**, then select that target for execution. Saving settings does not install an app or start a test.
 
-The CLI equivalents are `plan flow.md --platform mobile --prompt-only` and `connect my-ios --platform ios --bundle-id com.example.app --device "QA iPhone"`; replace the example app and device with your own. Existing web targets and suites remain supported. See the [mobile guide](docs/mobile.md) for setup, native steps, and verification limits.
+The CLI equivalents are `plan flow.md --platform mobile --prompt-only` and `connect my-ios --platform ios --bundle-id com.example.app --device "QA iPhone"`; replace the example app and device with your own. Existing web targets and suites remain supported. See the [mobile guide](https://github.com/hyeonse-swing/flow-qa/blob/main/docs/mobile.md) for setup, native steps, and verification limits.
 
 ## Design choices and result interpretation
 
