@@ -6,7 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { selectCases } from './case-selection.ts';
 import { compileSuiteWithStepMap, type CompiledStepMap } from './compiler.ts';
-import { acquireMobileDevice, checkMobileApp, isIosSimulatorId, mobileReadiness, type CheckMobileApp, type ListMobileDevices } from './mobile-runtime.ts';
+import type { CheckMobileApp, ListMobileDevices } from './mobile-runtime.ts';
 import { failureReport, normalizeReport1, renderMarkdown, stoppedReport, type QAReport } from './report.ts';
 import { configSchema, suiteSchema, type Config, type Suite, type Target } from './schema.ts';
 import { reportTarget, targetKind, type ReportTarget } from './targets.ts';
@@ -54,7 +54,7 @@ function compiledTest(suite: Suite, target: Target): { source: string; stepMap: 
     .replace("from 'e2e'", `from ${JSON.stringify(packageModule('e2e'))}`) };
 }
 
-function generatedConfig(suite: Suite, config: Config, options: RunSuiteOptions, agentAvailable: boolean, runId: string, sdkDevice?: string): string {
+function generatedConfig(suite: Suite, config: Config, options: RunSuiteOptions, agentAvailable: boolean, runId: string, sdkDevice?: string, iosSimulator = false): string {
   const { targetName, recordVideo, assertionTimeoutMs = 3_000 } = options;
   const target = config.targets[targetName];
   if (!target) throw new Error(`Target not found: ${targetName}`);
@@ -66,8 +66,7 @@ function generatedConfig(suite: Suite, config: Config, options: RunSuiteOptions,
     if (agentAvailable) lines.push(`import { mobileTools } from ${JSON.stringify(packageModule('@e2e-dev/mobile/tools'))};`);
     lines.push(`const engine = mobile({ platform: ${JSON.stringify(target.platform)}, device: ${JSON.stringify(sdkDevice ?? target.device)}, session: ${JSON.stringify(runId)} });`);
   }
-  const iosSimulator = mobile && target.platform === 'ios' && process.platform === 'darwin' && isIosSimulatorId(sdkDevice ?? target.device);
-  if (iosSimulator) {
+  if (mobile && iosSimulator) {
     lines.push(`import { withIosSimulatorTaps } from ${JSON.stringify(new URL(import.meta.url.endsWith('.ts') ? './ios-simulator-tap.ts' : './ios-simulator-tap.js', import.meta.url).href)};`);
     lines.push(`const targetEngine = withIosSimulatorTaps(engine, ${JSON.stringify(runId)}, ${JSON.stringify(target.bundleId)});`);
   }
@@ -236,17 +235,23 @@ export async function runSuite(options: RunSuiteOptions): Promise<RunSuiteResult
     if ((suite.platform ?? 'web') !== targetKind(selectedTarget)) blockAll(executionSuite, 'The suite platform does not match the selected target.');
     const runnable = executionSuite.cases.filter((testCase) => !blocked.has(testCase.id));
     let sdkDevice: string | undefined;
-    if (selectedTarget.kind === 'mobile' && runnable.length > 0 && !options.signal?.aborted) {
-      const readiness = await mobileReadiness(selectedTarget, options.listMobileDevices);
-      if (!readiness.ready) blockAll(executionSuite, readiness.reason);
-      else {
-        sdkDevice = readiness.sdkDevice;
-        releaseMobileDevice = acquireMobileDevice(selectedTarget.platform, readiness.deviceId);
-        if (!releaseMobileDevice) blockAll(executionSuite, 'Selected mobile device is in use.');
-        if (!options.signal?.aborted && await (options.checkMobileApp ?? checkMobileApp)(selectedTarget, readiness.sdkDevice) === 'missing') {
-          blockAll(executionSuite, `Selected app ${selectedTarget.bundleId} is not installed on the selected ${selectedTarget.platform === 'ios' ? 'simulator' : 'emulator'}. Install it on that device and retry.`);
+    let iosSimulator = false;
+    if (selectedTarget.kind === 'mobile') {
+      const mobileRuntime = await import('./mobile-runtime.ts');
+      if (runnable.length > 0 && !options.signal?.aborted) {
+        const readiness = await mobileRuntime.mobileReadiness(selectedTarget, options.listMobileDevices);
+        if (!readiness.ready) blockAll(executionSuite, readiness.reason);
+        else {
+          sdkDevice = readiness.sdkDevice;
+          releaseMobileDevice = mobileRuntime.acquireMobileDevice(selectedTarget.platform, readiness.deviceId);
+          if (!releaseMobileDevice) blockAll(executionSuite, 'Selected mobile device is in use.');
+          if (!options.signal?.aborted && await (options.checkMobileApp ?? mobileRuntime.checkMobileApp)(selectedTarget, readiness.sdkDevice) === 'missing') {
+            blockAll(executionSuite, `Selected app ${selectedTarget.bundleId} is not installed on the selected ${selectedTarget.platform === 'ios' ? 'simulator' : 'emulator'}. Install it on that device and retry.`);
+          }
         }
       }
+      iosSimulator = selectedTarget.platform === 'ios' && process.platform === 'darwin'
+        && mobileRuntime.isIosSimulatorId(sdkDevice ?? selectedTarget.device);
     }
     const executable = runnableSuite(executionSuite, blocked);
     const testFile = path.join(runDir, TEST_FILE);
@@ -256,7 +261,7 @@ export async function runSuite(options: RunSuiteOptions): Promise<RunSuiteResult
     stepMap = compiled.stepMap;
     await writeFile(testFile, compiled.source, { mode: 0o600 });
     await writeFile(path.join(runDir, 'step-map.json'), `${JSON.stringify({ ...stepMap, suiteHash }, null, 2)}\n`, { mode: 0o600 });
-    await writeFile(configFile, generatedConfig(suite, config, options, agentAvailable, runId, sdkDevice), { mode: 0o600 });
+    await writeFile(configFile, generatedConfig(suite, config, options, agentAvailable, runId, sdkDevice, iosSimulator), { mode: 0o600 });
     if (options.signal?.aborted) {
       report = failureReport(context(), 'interrupted', 'An interrupt signal arrived before the run started.');
     } else if (runnable.length === 0) {

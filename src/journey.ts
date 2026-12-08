@@ -173,7 +173,7 @@ export async function runJourney(input: unknown, options: {
       const test = result.report.cases[0];
       const attempt = test?.attempts.at(-1);
       phase.status = result.report.status;
-      const error = attempt?.error?.message || test?.reason || result.report.errors[0];
+      const error = attempt?.error?.message || attempt?.steps.find(step => step.error)?.error?.message || test?.reason || result.report.errors[0];
       if (error) phase.error = error;
       const media = options.record && attempt ? await readJourneyMedia(result.runDir, attempt.index, budget) : undefined;
       if (media) {

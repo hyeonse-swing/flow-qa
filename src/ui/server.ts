@@ -5,7 +5,6 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { z } from 'zod';
-import { chromium } from 'playwright';
 import { compileSuite } from '../compiler.ts';
 import { CaseSelectionError, selectCases } from '../case-selection.ts';
 import { runSuite, type RunSuiteOptions, type RunSuiteResult } from '../engine.ts';
@@ -251,6 +250,7 @@ export async function startUIServer(options: UIServerOptions): Promise<UIServerH
   async function browserInstalled(): Promise<boolean> {
     try {
       if (options.runtime) return Boolean(await options.runtime());
+      const { chromium } = await import('playwright');
       const executable = chromium.executablePath();
       if (!(await stat(executable)).isFile()) return false;
       await access(executable, constants.X_OK);

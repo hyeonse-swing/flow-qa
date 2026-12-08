@@ -15,7 +15,7 @@ Flow QA is available as a CLI and a web UI bound to `127.0.0.1`. Provide a targe
 
 ## Try the local demo
 
-Node.js 22.x (22.23.5 or later), 24.x (24.22.3 or later), or 26.13.1 or later is required. Install Chromium before the first web run:
+Node.js `^22.22.3 || ^24.8.0 || >=26.0.0` is supported (the latest security-patched releases — `22.23.5+`, `24.22.3+`, or `26.13.1+` — are recommended). Install Chromium before the first web run:
 
 ```sh
 npm install -g @ihyeon/flow-qa
@@ -25,7 +25,7 @@ flow-qa ui --demo
 
 Open the printed local UI address, then follow **Case library → Load → Review → Run QA**. The command starts a separate local demo app and workspace; no API key is needed. Results are saved under `.flowqa/ui-demo-en/` in the current directory. If Chromium lacks system libraries, use `flow-qa browser install --with-deps`. See the [UI guide](https://github.com/hyeonse-swing/flow-qa/blob/main/docs/ui.md).
 
-Upgrade Node itself before installing Flow QA; an npm package update does not patch the runtime. The minimum versions follow the [November 11, 2026 Node.js security release](https://nodejs.org/en/blog/vulnerability/november-2026-security-releases/). Node 23 and 25 are not supported. With nvm, run `nvm install 24.22.3` and `nvm use 24.22.3`, then restart any running Flow QA process.
+Upgrade Node itself before installing Flow QA; an npm package update does not patch the runtime. The latest security patches follow the [November 11, 2026 Node.js security release](https://nodejs.org/en/blog/vulnerability/november-2026-security-releases/). Node 23 and 25 are not supported. With nvm, run `nvm install 24.22.3` and `nvm use 24.22.3`, then restart any running Flow QA process.
 
 To work from source or reproduce the checks, use the Node 24 LTS version pinned in `.nvmrc` (with nvm: `nvm install` and `nvm use`):
 
@@ -119,6 +119,14 @@ The CLI equivalents are `plan flow.md --platform mobile --prompt-only` and `conn
 Reports and raw evidence can contain data from the tested app. `.flowqa/` is Git-ignored, but inspect files before sharing them. Redaction cannot be assumed to catch every personal detail. Session setup, automatic mobile SDK/device/app provisioning, scheduled CI runs, team permissions, and a shared server are outside the current scope.
 
 ![QA report from three real passing cases](https://raw.githubusercontent.com/hyeonse-swing/flow-qa/main/docs/media/flow-qa-report.png)
+
+## Compatibility
+
+- **Node.js**: `^22.22.3 || ^24.8.0 || >=26.0.0` (verified in CI on each floor plus `24.22.3` and `26.13.1`; lower 22.x/24.x releases are excluded by `e2e` and `@e2e-dev/mobile` engine constraints, and odd majors 23 and 25 are unsupported). Use the latest security-patched release (`22.23.5+`, `24.22.3+`, or `26.13.1+`).
+- **OS**: Verified in CI on Linux (`ubuntu-latest`) and macOS (`macos-latest`). Windows is supported on a best-effort basis via cross-platform Node/Playwright paths, but is not verified in CI.
+- **Browsers**: Web runs use Playwright Chromium (`flow-qa browser install`; add `--with-deps` on Linux when system libraries are missing).
+- **iOS / Android**: iOS Simulator requires macOS with Xcode (`xcrun simctl`) and a booted simulator with the target app installed. Android Emulator requires Android SDK Platform-Tools (`adb`) and a booted emulator with the target app installed. Flow QA checks readiness before a run and does not auto-install SDKs, devices, or apps.
+- **Not verified**: Windows CI, physical iOS/Android devices, Firefox/WebKit browsers, live third-party authenticated services, and remote model output quality.
 
 ## Implementation and credits
 

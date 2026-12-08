@@ -1,6 +1,6 @@
 # User-configured iOS and Android targets
 
-Mobile targets were introduced in Flow QA `0.2.0`. The current version requires Node.js 22.x (22.23.5 or later), 24.x (24.22.3 or later), or 26.13.1 or later for mobile runs. The web demo remains a browser demo; it is not proof of a mobile run.
+Mobile targets were introduced in Flow QA `0.2.0`. The current version supports Node.js `^22.22.3 || ^24.8.0 || >=26.0.0` (latest security-patched releases recommended) for mobile runs. The web demo remains a browser demo; it is not proof of a mobile run.
 
 ## Write cases now, connect an app later
 
