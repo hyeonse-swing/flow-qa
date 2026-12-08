@@ -1,5 +1,13 @@
 # Releases and verification
 
+## 0.14.0 — CLI version flag, lazy command loading, verified Node.js floors, and journey hardening
+
+- Added `flow-qa --version` / `-v` to print the bare package version and exit 0, updated CLI help text, and added tests covering both flags and command rejection.
+- Lazy-loaded CLI command modules, mobile runtime checks in `engine.ts`, and Playwright lookup in the local UI server so `--version`, `--help`, `validate`, `report`, `reruns`, `rerun --dry-run`, and web-only runs avoid eager imports of unrelated modules. Cold `flow-qa --help` latency dropped by roughly half while keeping all eight runtime dependencies intact so existing web, mobile, and agent features work without manual installs.
+- Widened `engines.node` from `^22.23.5 || ^24.22.3 || >=26.13.1` to `^22.22.3 || ^24.8.0 || >=26.0.0`, matching the lowest dependency-supported floors of `e2e` and `@e2e-dev/mobile` and verified against the full test suite on each floor (`22.22.3`, `24.8.0`, `26.0.0`) as well as `24.22.3` and `26.13.1` in CI. README continues to recommend the latest security-patched releases.
+- Hardened `flow-qa journey`: captured step-only timeout/failure errors in `phase.error`, made `rerun` and `reruns` fail cleanly with journey-specific guidance instead of a raw `ENOENT` or ambiguous path error, and added regression tests for missing/unregistered targets, middle-segment timeouts, cross-case value isolation, and report/rerun compatibility.
+- Added a concise Compatibility section to `README.md` and `README.ko.md`.
+
 ## 0.12.3 — tap the visible element in legacy iPhone simulator layouts
 
 On a local portrait simulator, deterministic clicks now convert legacy 320×480 app coordinates to the visible position when the window, display and element geometry identify the offset. Full-screen apps retain the usual element tap. The simulator regression runs the same UIKit fixture in both modes and verifies the state after each of two taps.

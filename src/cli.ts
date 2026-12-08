@@ -1,23 +1,13 @@
 import { constants } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { readFile, writeFile, mkdir, access, stat, lstat, readdir, realpath, open } from 'node:fs/promises';
-import { resolve, dirname, basename, join } from 'node:path';
+import { resolve, dirname, basename, join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { localeFromEnv, localized, localizeProductMessage, type Locale } from './i18n.ts';
-import { configSchema, idSchema, modelSchema, suiteSchema, targetSchema, type Suite } from './schema.ts';
-import { initWorkspace, readConfig, readSuite, readSuiteText, sha256, verifySuiteSource, withConfigLock, writeConfig, writeJSON } from './workspace.ts';
-import { buildPlanningPrompt, planFlow } from './planner.ts';
-import { compileSuite } from './compiler.ts';
-import { CaseSelectionError, isReportSelectionValid, selectCases } from './case-selection.ts';
-import { runSuite, type RunSuiteOptions } from './engine.ts';
-import { runJourney } from './journey.ts';
-import { MAX_SAVED_REPORT_BYTES, RUN_ID, parseArchivedReportEnvelope, renderSavedMarkdown, type QAReport } from './report.ts';
-import { prepareRerunSelection } from './rerun.ts';
-import { savedCaseFilePath, savedCaseFiles } from './saved-suites.ts';
-import { registrationTarget, sameReportTarget, targetLabel, type ReportTarget } from './targets.ts';
-import { compareCaseSteps } from './step-comparison.ts';
-import { createAgentHandoff, reviewAgentHandoff } from './agent-handoff.ts';
+import type { RunSuiteOptions } from './engine.ts';
+import type { QAReport } from './report.ts';
+import type { Suite } from './schema.ts';
 
 const help: Record<Locale, string> = {
   en: `Flow QA — turn user flows into repeatable tests and evidence-backed QA reports
@@ -51,7 +41,7 @@ Usage: flow-qa <command> [arguments] [options]
   browser install [--with-deps]       Install this package's Playwright Chromium
   doctor                              Check the local engine and connections
 
-Common: --workspace <directory> (default: current directory), --lang en|ko, --help
+Common: --workspace <directory> (default: current directory), --lang en|ko, --version, --help
 First step: flow-qa init
 Local example: flow-qa ui --demo
 `,
@@ -86,7 +76,7 @@ Local example: flow-qa ui --demo
   browser install [--with-deps]       패키지의 Playwright Chromium 설치
   doctor                             로컬 엔진과 연결 설정 확인
 
-공통: --workspace <directory> (기본: 현재 폴더), --lang en|ko, --help
+공통: --workspace <directory> (기본: 현재 폴더), --lang en|ko, --version, --help
 첫 시작: flow-qa init
 로컬 예제: flow-qa ui --demo
 `,
@@ -97,6 +87,12 @@ function required(value: string | undefined, label: string, locale: Locale): str
   return value;
 }
 function safeText(value: unknown): string { return String(value).replace(/[\u0000-\u001f\u007f-\u009f]/g, ' '); }
+async function cliVersion(): Promise<string> {
+  const manifestPath = new URL(import.meta.url.endsWith('.js') ? '../../package.json' : '../package.json', import.meta.url);
+  const manifest = JSON.parse(await readFile(manifestPath, 'utf8')) as { version?: unknown };
+  if (typeof manifest.version !== 'string' || !manifest.version) throw new Error('Could not read package version.');
+  return manifest.version;
+}
 async function writeOutput(path: string, content: string): Promise<void> {
   await mkdir(dirname(path), { recursive: true });
   await writeFile(path, content, { flag: 'wx', mode: 0o600 });
@@ -178,20 +174,53 @@ function savedFlowName(suite: Suite, roots: readonly string[]): string | undefin
   return name;
 }
 
-async function savedRunPath(workspace: string, input: string | undefined, locale: Locale) {
+async function isJourneyReportDir(canonicalWorkspace: string, selectedDir: string): Promise<boolean> {
+  try {
+    const info = await lstat(selectedDir);
+    if (!info.isDirectory() || info.isSymbolicLink()) return false;
+    const canonicalDir = await realpath(selectedDir);
+    if (canonicalDir !== canonicalWorkspace && !canonicalDir.startsWith(`${canonicalWorkspace}${sep}`)) return false;
+    const { MAX_SAVED_REPORT_BYTES } = await import('./report.ts');
+    const parsed = JSON.parse(await readSafeFile(canonicalDir, 'qa-report.json', MAX_SAVED_REPORT_BYTES)) as { schemaVersion?: unknown };
+    return parsed?.schemaVersion === 'flow-qa/journey-report-1';
+  } catch { return false; }
+}
+
+function journeyRerunError(command: 'rerun' | 'reruns', locale: Locale): Error {
+  return new Error(command === 'rerun'
+    ? localized(locale, 'Journey runs are not supported by rerun. Run flow-qa journey with the journey file instead.', '여정 실행은 rerun을 지원하지 않습니다. 여정 파일로 flow-qa journey를 다시 실행하세요.')
+    : localized(locale, 'Journey runs do not support reruns history.', '여정 실행은 재실행 이력을 지원하지 않습니다.'));
+}
+
+async function savedRunPath(workspace: string, input: string | undefined, locale: Locale, command: 'rerun' | 'reruns') {
+  const { RUN_ID } = await import('./report.ts');
   const canonicalWorkspace = await realpath(workspace);
-  const root = await safeWorkspaceDirectory(canonicalWorkspace, ['.flowqa', 'runs'],
-    localized(locale, 'Invalid workspace run path.', '작업 공간의 실행 경로가 유효하지 않습니다.'));
   const selectedDir = resolve(workspace, required(input, localized(locale, 'Run directory', '실행 폴더'), locale));
+  let root: string;
+  try {
+    root = await safeWorkspaceDirectory(canonicalWorkspace, ['.flowqa', 'runs'],
+      localized(locale, 'Invalid workspace run path.', '작업 공간의 실행 경로가 유효하지 않습니다.'));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      if (await isJourneyReportDir(canonicalWorkspace, selectedDir)) throw journeyRerunError(command, locale);
+      throw new Error(localized(locale, 'Choose a saved run in this workspace.', '이 작업 공간에 저장된 실행을 선택하세요.'));
+    }
+    throw error;
+  }
   const id = basename(selectedDir);
-  const info = await lstat(selectedDir);
+  let info;
+  try { info = await lstat(selectedDir); } catch {
+    throw new Error(localized(locale, 'Choose a saved run in this workspace.', '이 작업 공간에 저장된 실행을 선택하세요.'));
+  }
   if (!RUN_ID.test(id) || !info.isDirectory() || info.isSymbolicLink() || await realpath(selectedDir) !== join(root, id)) {
+    if (await isJourneyReportDir(canonicalWorkspace, selectedDir)) throw journeyRerunError(command, locale);
     throw new Error(localized(locale, 'Choose a saved run in this workspace.', '이 작업 공간에 저장된 실행을 선택하세요.'));
   }
   return { canonicalWorkspace, root, id };
 }
 
 async function readArchivedRun(root: string, id: string): Promise<QAReport | undefined> {
+  const { MAX_SAVED_REPORT_BYTES, parseArchivedReportEnvelope } = await import('./report.ts');
   const directory = join(root, id);
   const info = await lstat(directory);
   if (!info.isDirectory() || info.isSymbolicLink() || await realpath(directory) !== directory) return undefined;
@@ -200,6 +229,7 @@ async function readArchivedRun(root: string, id: string): Promise<QAReport | und
 }
 
 async function executeRun(options: Omit<RunSuiteOptions, 'signal'>, locale: Locale, rerun = false): Promise<void> {
+  const { runSuite } = await import('./engine.ts');
   const controller = new AbortController();
   const interrupt = () => controller.abort();
   process.once('SIGINT', interrupt); process.once('SIGTERM', interrupt);
@@ -224,6 +254,7 @@ export async function main(args: string[]): Promise<void> {
       case: { type: 'string', multiple: true }, record: { type: 'boolean' },
       platform: { type: 'string' }, 'bundle-id': { type: 'string' }, device: { type: 'string' },
       'prompt-only': { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
+      version: { type: 'boolean', short: 'v' },
       'dry-run': { type: 'boolean' }, demo: { type: 'boolean' }, port: { type: 'string' }, 'with-deps': { type: 'boolean' }, lang: { type: 'string' },
     } });
     if (values.lang !== undefined) {
@@ -232,6 +263,10 @@ export async function main(args: string[]): Promise<void> {
     }
     const [command, arg, second] = positionals;
     const workspace = resolve(values.workspace ?? '.');
+    if (values.version) {
+      if (command) throw new Error(localized(locale, 'This option is not supported for the command. See --help.', '이 명령에서 사용할 수 없는 옵션입니다. --help를 참고하세요.'));
+      if (!values.help) { console.log(await cliVersion()); return; }
+    }
     if (!command || (values.help && command !== 'ui')) { console.log(help[locale]); return; }
     if (values.platform !== undefined && command !== 'connect' && command !== 'plan' ||
         (values['bundle-id'] !== undefined || values.device !== undefined) && command !== 'connect') {
@@ -258,11 +293,15 @@ export async function main(args: string[]): Promise<void> {
       return;
     }
     if (command === 'init') {
+      const { initWorkspace } = await import('./workspace.ts');
       const dir = resolve(workspace, arg ?? '.');
       const files = await initWorkspace(dir);
       console.log(localized(locale, `Workspace: ${dir}\nCreated: ${files.join(', ') || 'none (existing files preserved)'}`, `워크스페이스: ${dir}\n생성: ${files.join(', ') || '없음 (기존 파일 보존)'}`)); return;
     }
     if (command === 'connect') {
+      const [{ idSchema, targetSchema }, { readConfig, withConfigLock, writeConfig }, { registrationTarget, targetLabel }] = await Promise.all([
+        import('./schema.ts'), import('./workspace.ts'), import('./targets.ts'),
+      ]);
       const name = idSchema.parse(required(arg, localized(locale, 'Target name', '대상 이름'), locale));
       const platform = values.platform ?? 'web';
       if (!['web', 'ios', 'android'].includes(platform)) throw new Error(localized(locale, 'Target platform must be web, ios, or android.', '대상 플랫폼은 web, ios, android 중 하나여야 합니다.'));
@@ -282,6 +321,9 @@ export async function main(args: string[]): Promise<void> {
     }
     if (command === 'model') {
       if (arg !== 'planner' && arg !== 'agent') throw new Error(localized(locale, 'Model role must be planner or agent.', '모델 종류는 planner 또는 agent여야 합니다.'));
+      const [{ modelSchema }, { readConfig, withConfigLock, writeConfig }] = await Promise.all([
+        import('./schema.ts'), import('./workspace.ts'),
+      ]);
       const base = { baseURL: required(values.url, '--url', locale), model: required(values.model, '--model', locale), ...(values['key-env'] ? { apiKeyEnv: values['key-env'] } : {}) };
       const connection = modelSchema.parse(base);
       await withConfigLock(workspace, async () => {
@@ -294,6 +336,9 @@ export async function main(args: string[]): Promise<void> {
     if (command === 'plan') {
       const platform = values.platform ?? 'web';
       if (platform !== 'web' && platform !== 'mobile') throw new Error(localized(locale, 'Planning platform must be web or mobile.', '설계 플랫폼은 web 또는 mobile이어야 합니다.'));
+      const [{ readConfig, sha256, writeJSON }, { buildPlanningPrompt, planFlow }] = await Promise.all([
+        import('./workspace.ts'), import('./planner.ts'),
+      ]);
       const flowPath = resolve(workspace, required(arg, localized(locale, 'Flow file', '플로우 파일'), locale));
       const flow = await readFile(flowPath, 'utf8');
       if (Buffer.byteLength(flow) > 128_000) throw new Error(localized(locale, 'The flow file must be 128 KB or smaller.', '플로우 파일은 128 KB 이하여야 합니다.'));
@@ -317,6 +362,7 @@ export async function main(args: string[]): Promise<void> {
       console.log(localized(locale, `Cases created: ${output}\n${suite.cases.filter((c) => c.questions.length).length} of ${suite.cases.length} cases have open questions.`, `케이스 생성: ${output}\n${suite.cases.length}개 중 확인 질문이 있는 케이스 ${suite.cases.filter((c) => c.questions.length).length}개`)); return;
     }
     if (command === 'agent-review') {
+      const { reviewAgentHandoff } = await import('./agent-handoff.ts');
       const handoff = resolve(workspace, required(arg, localized(locale, 'Handoff directory', '전달 묶음 폴더'), locale));
       const result = resolve(workspace, required(second, localized(locale, 'Agent result file', '에이전트 결과 파일'), locale));
       console.log(await reviewAgentHandoff(handoff, result)); return;
@@ -325,6 +371,9 @@ export async function main(args: string[]): Promise<void> {
       if (second !== undefined || values.target !== undefined) {
         throw new Error(localized(locale, 'Journey targets are set in the case file.', '여정의 대상은 케이스 파일에서 지정하세요.'));
       }
+      const [{ readConfig, readSuiteText }, { runJourney }] = await Promise.all([
+        import('./workspace.ts'), import('./journey.ts'),
+      ]);
       const source = resolve(workspace, required(arg, localized(locale, 'Journey file', '여정 파일'), locale));
       const input: unknown = JSON.parse(await readSuiteText(source));
       const controller = new AbortController();
@@ -343,6 +392,7 @@ export async function main(args: string[]): Promise<void> {
       return;
     }
     if (command === 'validate' || command === 'generate' || command === 'run' || command === 'agent-handoff') {
+      const { readConfig, readSuite, verifySuiteSource } = await import('./workspace.ts');
       const suitePath = resolve(workspace, required(arg, localized(locale, 'Case file', '케이스 파일'), locale));
       if (command === 'agent-handoff' && (await stat(suitePath)).size > 1_000_000) throw new Error('The case file must be 1 MB or smaller for an external agent handoff.');
       const suite = await readSuite(suitePath);
@@ -351,6 +401,7 @@ export async function main(args: string[]): Promise<void> {
         console.log(localized(locale, `${suite.id}: ${suite.cases.length} valid cases. Blocked by questions: ${suite.cases.filter((c) => c.questions.length).length}`, `${suite.id}: ${suite.cases.length}개 케이스 유효. 질문으로 차단된 케이스: ${suite.cases.filter((c) => c.questions.length).length}`)); return;
       }
       if (command === 'generate') {
+        const { compileSuite } = await import('./compiler.ts');
         const output = resolve(workspace, values.out ?? `generated/${suite.id}.e2e.ts`);
         const targetName = values.target;
         const target = targetName === undefined ? undefined : (await readConfig(workspace)).targets[targetName];
@@ -364,6 +415,9 @@ export async function main(args: string[]): Promise<void> {
           `실행 스크립트 (${targetName ? `대상: ${targetName}` : '대상 중립; 실행과 일치시키려면 --target 사용'}): ${output}`)); return;
       }
       if (command === 'agent-handoff') {
+        const [{ CaseSelectionError, selectCases }, { createAgentHandoff }] = await Promise.all([
+          import('./case-selection.ts'), import('./agent-handoff.ts'),
+        ]);
         const config = await readConfig(workspace);
         const targetName = required(values.target, '--target', locale);
         const target = config.targets[targetName];
@@ -381,6 +435,7 @@ export async function main(args: string[]): Promise<void> {
           `외부 에이전트 전달 묶음: ${directory}\n테스트는 실행되지 않았습니다. 공유 전에 request.json과 케이스 값을 검토하고 AGENT_PROMPT.md를 에이전트에 전달하세요.`));
         return;
       }
+      const { CaseSelectionError, selectCases } = await import('./case-selection.ts');
       const config = await readConfig(workspace);
       const targetName = values.target ?? (Object.keys(config.targets).length === 1 ? Object.keys(config.targets)[0] : undefined);
       let caseIds: string[] | undefined;
@@ -394,6 +449,7 @@ export async function main(args: string[]): Promise<void> {
       return;
     }
     if (command === 'report') {
+      const { renderSavedMarkdown } = await import('./report.ts');
       const runDirectory = resolve(workspace, required(arg, localized(locale, 'Run directory', '실행 폴더'), locale));
       let content = await readFile(resolve(runDirectory, 'qa-report.md'), 'utf8');
       try { content = renderSavedMarkdown(JSON.parse(await readFile(resolve(runDirectory, 'qa-report.json'), 'utf8')), content, locale); }
@@ -405,13 +461,17 @@ export async function main(args: string[]): Promise<void> {
         values.url !== undefined || values.model !== undefined || values['key-env'] !== undefined || values['prompt-only']) {
         throw new Error(localized(locale, 'rerun accepts one run directory and the saved target.', 'rerun에는 실행 폴더 하나와 저장된 대상만 사용할 수 있습니다.'));
       }
-      const { canonicalWorkspace, root: runsRoot, id: originalId } = await savedRunPath(workspace, arg, locale);
+      const { canonicalWorkspace, root: runsRoot, id: originalId } = await savedRunPath(workspace, arg, locale, 'rerun');
       let previous: QAReport | undefined;
       try { previous = await readArchivedRun(runsRoot, originalId); }
       catch { /* Invalid or unsafe saved run. */ }
       if (!previous || previous.runId !== originalId) {
+        if (await isJourneyReportDir(canonicalWorkspace, join(runsRoot, originalId))) throw journeyRerunError('rerun', locale);
         throw new Error(localized(locale, 'This is not a valid saved run.', '유효한 저장 실행이 아닙니다.'));
       }
+      const [{ configSchema }, { readSuite, sha256 }, { prepareRerunSelection }, { savedCaseFilePath, savedCaseFiles }] = await Promise.all([
+        import('./schema.ts'), import('./workspace.ts'), import('./rerun.ts'), import('./saved-suites.ts'),
+      ]);
       const casesRoot = await safeWorkspaceDirectory(canonicalWorkspace, ['cases']);
       const matches: { file: string; suite: Suite }[] = [];
       const flowRoots = [join(canonicalWorkspace, 'flows'), join(workspace, 'flows')];
@@ -460,10 +520,14 @@ export async function main(args: string[]): Promise<void> {
     }
     if (command === 'reruns') {
       if (second) throw new Error(localized(locale, 'reruns accepts one run directory.', 'reruns에는 실행 폴더 하나만 지정하세요.'));
-      const { root, id: originalId } = await savedRunPath(workspace, arg, locale);
+      const { RUN_ID } = await import('./report.ts');
+      const { canonicalWorkspace, root, id: originalId } = await savedRunPath(workspace, arg, locale, 'reruns');
       let original: QAReport | undefined;
       try { original = await readArchivedRun(root, originalId); } catch { /* Invalid saved run. */ }
-      if (!original) throw new Error(localized(locale, 'This is not a valid saved run.', '유효한 저장 실행이 아닙니다.'));
+      if (!original) {
+        if (await isJourneyReportDir(canonicalWorkspace, join(root, originalId))) throw journeyRerunError('reruns', locale);
+        throw new Error(localized(locale, 'This is not a valid saved run.', '유효한 저장 실행이 아닙니다.'));
+      }
       const matches: { id: string; status: QAReport['status']; finished: number; started: number }[] = [];
       for (const id of await readdir(root)) {
         if (!RUN_ID.test(id) || id === originalId) continue;
@@ -485,6 +549,9 @@ export async function main(args: string[]): Promise<void> {
       return;
     }
     if (command === 'compare') {
+      const [{ targetSchema }, { isReportSelectionValid }, { sameReportTarget }, { compareCaseSteps }] = await Promise.all([
+        import('./schema.ts'), import('./case-selection.ts'), import('./targets.ts'), import('./step-comparison.ts'),
+      ]);
       const load = async (dir: string | undefined) => {
         const data = JSON.parse(await readFile(resolve(workspace, required(dir, localized(locale, 'Run directory', '실행 폴더'), locale), 'qa-report.json'), 'utf8'));
         if (!Array.isArray(data.cases) || typeof data.suiteHash !== 'string' || typeof data.suiteId !== 'string') throw new Error(localized(locale, 'This is not a valid QA report.', '유효한 QA 리포트가 아닙니다.'));
@@ -523,6 +590,9 @@ export async function main(args: string[]): Promise<void> {
       return;
     }
     if (command === 'doctor') {
+      const [{ configSchema }, { readConfig }, { targetLabel }] = await Promise.all([
+        import('./schema.ts'), import('./workspace.ts'), import('./targets.ts'),
+      ]);
       const config = configSchema.parse(await readConfig(workspace));
       const keyStatus = (apiKeyEnv: string | undefined) => !apiKeyEnv
         ? localized(locale, 'key environment variable not configured', '키 환경 변수 미지정')

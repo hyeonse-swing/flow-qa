@@ -14,6 +14,61 @@ import type { Suite } from '../src/schema.ts';
 
 const exec = promisify(execFile);
 const bin = fileURLToPath(new URL('../bin/flow-qa.mjs', import.meta.url));
+const pkgVersion = (JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }).version;
+
+test('CLI prints the bare package version for --version and -v without loading heavy modules', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'flow-qa-version-cli-'));
+  try {
+    for (const flag of ['--version', '-v']) {
+      const result = await exec(process.execPath, [bin, flag]);
+      assert.equal(result.stdout.trim(), pkgVersion);
+      assert.equal(result.stderr, '');
+    }
+    assert.match((await exec(process.execPath, [bin, '--help'])).stdout, /--version/);
+    assert.match((await exec(process.execPath, [bin, '--help', '--lang', 'ko'])).stdout, /--version/);
+    await assert.rejects(exec(process.execPath, [bin, 'validate', '--version']), (error: unknown) => {
+      assert.equal((error as { code: number }).code, 2);
+      return true;
+    });
+    const blockAllHeavy = join(dir, 'block-all-heavy.mjs');
+    await writeFile(blockAllHeavy, `import { registerHooks } from 'node:module';
+registerHooks({ resolve(specifier, context, nextResolve) {
+  if (/^(?:zod|e2e|playwright|agent-device|ai|@ai-sdk\\/|@e2e-dev\\/)/.test(specifier) || /\\/(?:engine|mobile-runtime|journey|planner)\\.(?:ts|js)$/.test(specifier)) {
+    throw new Error('Blocked heavy import: ' + specifier);
+  }
+  return nextResolve(specifier, context);
+}});\n`);
+    assert.equal((await exec(process.execPath, ['--import', blockAllHeavy, bin, '--version'])).stdout.trim(), pkgVersion);
+    assert.match((await exec(process.execPath, ['--import', blockAllHeavy, bin, '--help'])).stdout, /Usage:/);
+
+    await exec(process.execPath, [bin, 'init', '--workspace', dir]);
+    const runId = randomUUID();
+    const runDir = join(dir, '.flowqa', 'runs', runId);
+    await mkdir(runDir, { recursive: true });
+    const suite = await readSuite(join(dir, 'cases/task-flow.json'));
+    const report = failureReport({
+      suite, runId, suiteHash: sha256(`${JSON.stringify(suite, null, 2)}\n`),
+      target: { name: 'demo', url: 'http://127.0.0.1:4178' },
+      startedAt: new Date().toISOString(), finishedAt: new Date().toISOString(), blockedReasons: new Map(),
+    }, 'failed', 'Failed case');
+    await writeFile(join(runDir, 'qa-report.json'), JSON.stringify(report));
+    await writeFile(join(runDir, 'qa-report.md'), '# Saved report\n');
+
+    const blockRuntime = join(dir, 'block-runtime.mjs');
+    await writeFile(blockRuntime, `import { registerHooks } from 'node:module';
+registerHooks({ resolve(specifier, context, nextResolve) {
+  if (/^(?:e2e|playwright|agent-device|ai|@ai-sdk\\/|@e2e-dev\\/)/.test(specifier) || /\\/(?:engine|mobile-runtime|journey|planner)\\.(?:ts|js)$/.test(specifier)) {
+    throw new Error('Blocked runtime import: ' + specifier);
+  }
+  return nextResolve(specifier, context);
+}});\n`);
+    const light = (...args: string[]) => exec(process.execPath, ['--import', blockRuntime, bin, ...args, '--workspace', dir]);
+    assert.match((await light('validate', 'cases/task-flow.json')).stdout, /3 valid cases/);
+    assert.match((await light('report', `.flowqa/runs/${runId}`)).stdout, /QA results|Saved report/);
+    assert.match((await light('reruns', `.flowqa/runs/${runId}`)).stdout, /No runs were prepared/);
+    assert.match((await light('rerun', `.flowqa/runs/${runId}`, '--dry-run')).stdout, /Target: demo/);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
 
 test('reruns uses recorded chronology, keeps undated children, and prints reusable paths', async () => {
   const workspace = await mkdtemp(join(tmpdir(), 'flow-qa-reruns-cli-'));

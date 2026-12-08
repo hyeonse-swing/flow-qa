@@ -4,7 +4,7 @@ Describe a user flow, review cases, and configure a target when ready to run. We
 
 ## Start
 
-Node.js 22.x (22.23.5 or later), 24.x (24.22.3 or later), or 26.13.1 or later is required. Node 23 and 25 are unsupported. Upgrade the Node runtime and restart any running UI process; updating Flow QA alone does not patch Node. Install Flow QA and start the web demo:
+Node.js `^22.22.3 || ^24.8.0 || >=26.0.0` is supported (the latest security-patched releases — `22.23.5+`, `24.22.3+`, or `26.13.1+` — are recommended). Node 23 and 25 are unsupported. Upgrade the Node runtime and restart any running UI process; updating Flow QA alone does not patch Node. Install Flow QA and start the web demo:
 
 ```sh
 npm install -g @ihyeon/flow-qa

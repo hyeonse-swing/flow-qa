@@ -15,7 +15,7 @@ CLI와 `127.0.0.1` 전용 웹 UI를 제공합니다. UI는 영어로 시작하�
 
 ## 로컬 데모 시작
 
-Node.js 22.x(22.23.5 이상), 24.x(24.22.3 이상) 또는 26.13.1 이상이 필요합니다. 브라우저는 첫 웹 실행 전에 설치합니다.
+Node.js `^22.22.3 || ^24.8.0 || >=26.0.0`을 지원합니다(최신 보안 패치인 `22.23.5+`, `24.22.3+`, `26.13.1+` 사용을 권장해요). 브라우저는 첫 웹 실행 전에 설치합니다.
 
 ```sh
 npm install -g @ihyeon/flow-qa
@@ -25,7 +25,7 @@ flow-qa ui --demo
 
 출력된 로컬 UI 주소에서 **케이스 보관함 → 예제 불러오기 → 검토 → 실행** 순서로 진행합니다. 데모 앱과 별도 작업 공간이 함께 시작되며 API 키가 필요하지 않습니다. 결과는 현재 디렉터리의 `.flowqa/ui-demo-en/`에 저장됩니다. 기존 한국어 데모 데이터는 별도로 유지되며, 언어 전환은 예제·사용자 문장을 자동 번역하지 않습니다. 문제가 있으면 `flow-qa browser install --with-deps`로 Chromium의 시스템 의존성을 설치할 수 있습니다. 자세한 화면 동작은 [UI 안내](https://github.com/hyeonse-swing/flow-qa/blob/main/docs/ui.md)에 있습니다.
 
-Flow QA를 설치하기 전에 Node 자체도 업데이트해야 합니다. npm 패키지 업데이트만으로 실행 중인 Node가 패치되지는 않습니다. 최소 버전은 [2026년 11월 11일 Node 보안 릴리스](https://nodejs.org/en/blog/vulnerability/november-2026-security-releases/)를 기준으로 하며 Node 23·25는 지원하지 않습니다. nvm을 쓴다면 `nvm install 24.22.3`, `nvm use 24.22.3`을 실행하고 이미 실행 중인 Flow QA를 재시작하세요.
+Flow QA를 설치하기 전에 Node 자체도 최신 보안 패치로 유지하는 것이 좋아요. npm 패키지 업데이트만으로 실행 중인 Node가 패치되지는 않습니다. 권장 보안 패치는 [2026년 11월 11일 Node 보안 릴리스](https://nodejs.org/en/blog/vulnerability/november-2026-security-releases/)를 기준으로 하며 Node 23·25는 지원하지 않습니다. nvm을 쓴다면 `nvm install 24.22.3`, `nvm use 24.22.3`을 실행하고 이미 실행 중인 Flow QA를 재시작하세요.
 
 소스에서 개발하거나 검증을 재현하려면 `.nvmrc`에 지정된 Node 24 LTS를 사용합니다(nvm: `nvm install`, `nvm use`).
 
@@ -123,6 +123,14 @@ iPhone 시뮬레이터의 세로 화면에서 320×480 레거시 앱에 상하 �
 ![실제 세 케이스 실행 결과](https://raw.githubusercontent.com/hyeonse-swing/flow-qa/main/docs/media/flow-qa-report.png)
 
 화면 설정은 브라우저에 저장하고 탭 간에 동기화합니다. 저장소를 사용할 수 없으면 현재 탭에만 적용된다는 안내가 나타나며, 이후 설정 변경이나 초기화가 정상 저장되면 안내가 사라집니다.
+
+## 호환성
+
+- **Node.js**: `^22.22.3 || ^24.8.0 || >=26.0.0`을 지원해요(CI에서 각 최소 버전과 `24.22.3`, `26.13.1`을 검증하며, 더 낮은 22.x·24.x 버전은 `e2e`와 `@e2e-dev/mobile`의 엔진 하한 때문에 제외되고 홀수 메이저 23·25는 지원하지 않아요). 최신 보안 패치(`22.23.5+`, `24.22.3+`, `26.13.1+`) 사용을 권장해요.
+- **OS**: Linux(`ubuntu-latest`)와 macOS(`macos-latest`)에서 CI 검증을 수행해요. Windows는 크로스플랫폼 Node·Playwright 경로로 동작하도록 작성했지만 CI에서 직접 검증하지 않았어요.
+- **브라우저**: 웹 실행은 `flow-qa browser install`로 설치한 Playwright Chromium을 사용해요(Linux에서 시스템 라이브러리가 부족하면 `--with-deps` 추가).
+- **iOS / Android**: iOS 시뮬레이터는 macOS의 Xcode(`xcrun simctl`)와 대상 앱이 설치된 부팅 상태 시뮬레이터가 필요해요. Android 에뮬레이터는 Android SDK Platform-Tools(`adb`)와 대상 앱이 설치된 부팅 상태 에뮬레이터가 필요해요. Flow QA는 실행 전 준비 상태만 확인하며 SDK·기기·앱을 자동 설치하지 않아요.
+- **미검증 범위**: Windows CI, 실제 iOS/Android 실기기, Firefox/WebKit 브라우저, 외부 인증 서비스의 실운영 환경, 원격 모델 응답 품질.
 
 ## 구현과 출처
 

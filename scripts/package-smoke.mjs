@@ -57,6 +57,8 @@ try {
   assert.ok((await stat(shim)).isFile(), 'npm must install the documented flow-qa command.');
   if (process.platform !== 'win32') assert.equal(await realpath(shim), await realpath(bin));
   const cli = (...args) => command([npmCLI, 'exec', '--offline', '--no', '--', 'flow-qa', ...args], consumer);
+  assert.equal(cli('--version').trim(), expected.version);
+  assert.equal(cli('-v').trim(), expected.version);
   assert.match(cli('--help'), /Usage:/);
   assert.match(cli('--help', '--lang', 'ko'), /사용법/);
   cli('init', 'workspace');
