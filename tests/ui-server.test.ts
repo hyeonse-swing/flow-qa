@@ -30,7 +30,7 @@ async function fixture(options: Parameters<typeof startUIServer>[0] = { workspac
   const state = await (await fetch(`${server.url}/api/state`)).json() as { csrfToken: string };
   return {
     workspace, server, token: state.csrfToken,
-    async close() { await server.close(); await rm(workspace, { recursive: true, force: true }); },
+    async close() { await server.close(); await rm(workspace, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); },
   };
 }
 async function post(server: UIServerHandle, token: string, route: string, value: unknown) {
@@ -246,7 +246,7 @@ test('suite read, compile and save keep provenance inside regular flows and crea
         await symlink(path.join(outside, 'secret.md'), path.join(app.workspace, 'cases', 'linked.json'));
         assert.equal((await fetch(`${app.server.url}/api/suite?file=linked.json`)).status, 404);
       }
-    } finally { await rm(outside, { recursive: true, force: true }); }
+    } finally { await rm(outside, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); }
   } finally { await app.close(); }
 });
 
@@ -733,7 +733,7 @@ test('run accepts one immutable snapshot, stop aborts it, and history/report com
       await symlink(outside, path.join(app.workspace, '.flowqa', 'runs', linkedRun), process.platform === 'win32' ? 'junction' : undefined);
       assert.equal((await fetch(`${app.server.url}/api/report?runId=${linkedRun}`)).status, 404);
       assert.equal((await state(app.server)).runs.length, 1);
-    } finally { await rm(outside, { recursive: true, force: true }); }
+    } finally { await rm(outside, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); }
 
     await app.server.close();
     const restarted = await startUIServer({ workspace: app.workspace, port: 0 });
@@ -925,7 +925,7 @@ test('run history paginates by recorded time even when archives are edited or co
     assert.equal(actions, 0);
     assert.deepEqual(await readFile(path.join(root, records[0]!.id, 'qa-report.json')), reportBefore);
     assert.deepEqual(await readFile(path.join(app.workspace, 'flowqa.config.json')), configBefore);
-  } finally { await app.close(); await rm(outside, { recursive: true, force: true }); }
+  } finally { await app.close(); await rm(outside, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); }
 });
 
 test('a valid pretty report over 2 MiB remains in run history, detail, and CLI reruns', async () => {
@@ -1357,7 +1357,7 @@ test('comparison API reads report JSON without Markdown and enforces locale, com
       const linkedRun = randomUUID();
       await symlink(outside, path.join(app.workspace, '.flowqa', 'runs', linkedRun), process.platform === 'win32' ? 'junction' : undefined);
       assert.equal((await fetch(`${app.server.url}/api/comparison?baseline=${baseline}&current=${linkedRun}`)).status, 404);
-    } finally { await rm(outside, { recursive: true, force: true }); }
+    } finally { await rm(outside, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); }
   } finally { await app.close(); }
 });
 

@@ -40,7 +40,7 @@ test('configuration lock is released by the OS after a writer exits', { skip: pr
     if (process.platform !== 'win32') assert.equal((await stat(join(workspace, '.flowqa', locks[0]!))).mode & 0o077, 0);
   } finally {
     if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
-    await rm(workspace, { recursive: true, force: true });
+    await rm(workspace, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 
@@ -64,7 +64,7 @@ test('configuration aliases share the same lock for updates to one target file',
     })));
     const settings = await readConfig(first);
     assert.deepEqual(Object.keys(settings.targets).sort(), ['alias0', 'alias1', 'demo']);
-  } finally { await rm(root, { recursive: true, force: true }); }
+  } finally { await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); }
 });
 
 test('another local writer cannot release the first writer’s SQLite lock', { skip: process.platform === 'win32' }, async () => {
@@ -100,7 +100,7 @@ test('another local writer cannot release the first writer’s SQLite lock', { s
     releaseFirst();
     if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
     await Promise.allSettled([first, second]);
-    await rm(workspace, { recursive: true, force: true });
+    await rm(workspace, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 
@@ -118,14 +118,14 @@ test('configuration lock refuses a symlink and leaves its destination untouched'
     await unlink(lockFile);
     await mkdir(lockFile);
     await assert.rejects(withConfigLock(workspace, async () => {}), /EISDIR|Invalid configuration lock file/);
-  } finally { await rm(workspace, { recursive: true, force: true }); }
+  } finally { await rm(workspace, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); }
 });
 
 test('a missing configuration still advises initialization before acquiring a lock', async () => {
   const workspace = await mkdtemp(join(tmpdir(), 'flow-qa-missing-config-'));
   try {
     await assert.rejects(withConfigLock(workspace, async () => {}), /Run flow-qa init first/);
-  } finally { await rm(workspace, { recursive: true, force: true }); }
+  } finally { await rm(workspace, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); }
 });
 
 test('init yields a runnable example and never overwrites existing user files', async () => {
@@ -143,7 +143,7 @@ test('init yields a runnable example and never overwrites existing user files', 
     assert.deepEqual(await initWorkspace(dir), []);
     assert.equal(await readFile(join(dir, 'flows/task-flow.md'), 'utf8'), 'User owned flow');
     await assert.rejects(verifySuiteSource(suite, dir), /STALE_SUITE/);
-  } finally { await rm(dir, { recursive: true, force: true }); }
+  } finally { await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); }
 });
 
 test('existing ignore files remain intact while private run storage has its own ignore rule', async () => {
@@ -153,7 +153,7 @@ test('existing ignore files remain intact while private run storage has its own 
     await initWorkspace(dir);
     assert.equal(await readFile(join(dir, '.gitignore'), 'utf8'), 'user-rule/\n');
     assert.equal(await readFile(join(dir, '.flowqa/.gitignore'), 'utf8'), '*\n');
-  } finally { await rm(dir, { recursive: true, force: true }); }
+  } finally { await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); }
 });
 
 test('config save replaces complete JSON and keeps private permissions', async () => {
@@ -172,7 +172,7 @@ test('config save replaces complete JSON and keeps private permissions', async (
     const created = { ...next, retries: 2 };
     await writeConfig(dir, created);
     assert.deepEqual(await readConfig(dir), created);
-  } finally { await rm(dir, { recursive: true, force: true }); }
+  } finally { await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); }
 });
 
 test('config save follows existing relative and absolute symlinks', { skip: process.platform === 'win32' }, async (t) => {
@@ -195,7 +195,7 @@ test('config save follows existing relative and absolute symlinks', { skip: proc
         assert.deepEqual(await readConfig(workspace), next);
         assert.equal(await readFile(target, 'utf8'), `${JSON.stringify(next, null, 2)}\n`);
         assert.deepEqual((await readdir(targetDir)).filter((name) => name.startsWith('.flowqa-config-')), []);
-      } finally { await rm(dir, { recursive: true, force: true }); }
+      } finally { await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); }
     });
   }
 });
@@ -211,7 +211,7 @@ test('config save leaves a dangling symlink intact', { skip: process.platform ==
     await assert.rejects(writeConfig(dir, config), /symlink target does not exist/);
     assert.equal(await readlink(alias), 'missing-config.json');
     assert.deepEqual((await readdir(dir)).filter((name) => name.startsWith('.flowqa-config-')), []);
-  } finally { await rm(dir, { recursive: true, force: true }); }
+  } finally { await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); }
 });
 
 test('failed config sync preserves the old file and removes its temporary file', async (t) => {
@@ -229,7 +229,7 @@ test('failed config sync preserves the old file and removes its temporary file',
     await assert.rejects(writeConfig(dir, { ...await readConfig(dir), retries: 1 }), /simulated sync failure/);
     assert.equal(await readFile(file, 'utf8'), before);
     assert.deepEqual((await readdir(dir)).filter((name) => name.startsWith('.flowqa-config-')), []);
-  } finally { await rm(dir, { recursive: true, force: true }); }
+  } finally { await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); }
 });
 
 test('invalid circular config is rejected before creating a temporary file', async () => {
@@ -243,5 +243,5 @@ test('invalid circular config is rejected before creating a temporary file', asy
     await assert.rejects(writeConfig(dir, invalid));
     assert.equal(await readFile(file, 'utf8'), before);
     assert.deepEqual((await readdir(dir)).filter((name) => name.startsWith('.flowqa-config-')), []);
-  } finally { await rm(dir, { recursive: true, force: true }); }
+  } finally { await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); }
 });
