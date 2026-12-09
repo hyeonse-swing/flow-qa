@@ -151,7 +151,7 @@ if (result.ok) {
 ## 호환성
 
 - **Node.js**: `^22.22.3 || ^24.8.0 || >=26.0.0`을 지원해요(CI에서 각 최소 버전과 `24.22.3`, `26.13.1`을 검증하며, 더 낮은 22.x·24.x 버전은 `e2e`와 `@e2e-dev/mobile`의 엔진 하한 때문에 제외되고 홀수 메이저 23·25는 지원하지 않아요). 최신 보안 패치(`22.23.5+`, `24.22.3+`, `26.13.1+`) 사용을 권장해요.
-- **OS**: Linux(`ubuntu-latest`), macOS(`macos-latest`), Windows(`windows-latest`)를 CI 검증 매트릭스에 포함했어요.
+- **OS**: Linux(`ubuntu-latest`), macOS(`macos-latest`), Windows(`windows-latest`)를 CI에서 검증해요. Windows에서는 전체 단위·CLI·API 테스트, Chromium 웹 실행, 한글·공백 경로 패키지 설치를 검증하며, 단계별 소스 줄 비교(`stepComparison`)는 하위 `e2e@0.22.0`의 스택 프레임 파서가 Windows 드라이브 문자를 생략하는 제약으로 Linux·macOS에서만 지원해요.
 - **모듈 형식**: CLI(`flow-qa`), ESM `import`, CommonJS `require('@ihyeon/flow-qa')` 및 TypeScript `.d.ts` 타입 선언을 지원해요.
 - **브라우저**: 웹 실행은 `flow-qa browser install`로 설치한 Playwright Chromium을 사용해요(Linux에서 시스템 라이브러리가 부족하면 `--with-deps` 추가). 하위 `e2e` 엔진이 플랫폼별 네이티브 `oxc` 바인딩을 전이 `optionalDependencies`로 설치하므로 `--omit=optional` 옵션은 사용하지 마세요.
 - **iOS / Android**: iOS 시뮬레이터는 macOS의 Xcode(`xcrun simctl`)와 대상 앱이 설치된 부팅 상태 시뮬레이터가 필요해요. Android 에뮬레이터는 Android SDK Platform-Tools(`adb`)와 대상 앱이 설치된 부팅 상태 에뮬레이터가 필요해요. Flow QA는 실행 전 준비 상태만 확인하며 SDK·기기·앱을 자동 설치하지 않아요.
