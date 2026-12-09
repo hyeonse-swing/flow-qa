@@ -74,7 +74,7 @@ jobs:
           node -e "const api = require('@ihyeon/flow-qa'); if (typeof api.validateSuite !== 'function') process.exit(1);"
           node --input-type=module -e "import { validateSuite } from '@ihyeon/flow-qa'; if (typeof validateSuite !== 'function') process.exit(1);"
           & .\node_modules\.bin\flow-qa.cmd init workspace
-          & .\node_modules\.bin\flow-qa.cmd validate workspace/cases/example.json --workspace workspace
+          & .\node_modules\.bin\flow-qa.cmd validate cases/task-flow.json --workspace workspace
           Pop-Location
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
