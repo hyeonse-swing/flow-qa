@@ -67,7 +67,7 @@ registerHooks({ resolve(specifier, context, nextResolve) {
     assert.match((await light('report', `.flowqa/runs/${runId}`)).stdout, /QA results|Saved report/);
     assert.match((await light('reruns', `.flowqa/runs/${runId}`)).stdout, /No runs were prepared/);
     assert.match((await light('rerun', `.flowqa/runs/${runId}`, '--dry-run')).stdout, /Target: demo/);
-  } finally { await rm(dir, { recursive: true, force: true }); }
+  } finally { await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); }
 });
 
 test('reruns uses recorded chronology, keeps undated children, and prints reusable paths', async () => {
@@ -140,7 +140,7 @@ test('reruns uses recorded chronology, keeps undated children, and prints reusab
     await symlink(join(workspace, 'saved-flowqa'), flowqa, dirLinkType);
     await assert.rejects(qa('reruns', `.flowqa/runs/${ids.parent}`), /Invalid workspace run path/);
   } finally {
-    await rm(workspace, { recursive: true, force: true });
+    await rm(workspace, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 
@@ -212,7 +212,7 @@ test('CLI rerun validates saved inputs without starting an unsafe run', async ()
     await symlink(join(runsRoot, originalId), join(runsRoot, linkedId), process.platform === 'win32' ? 'junction' : undefined);
     await assert.rejects(qa('rerun', `.flowqa/runs/${linkedId}`), /Choose a saved run/);
     assert.equal((await readdir(runsRoot)).length, before + 1, 'No failed preflight created a run.');
-  } finally { await rm(workspace, { recursive: true, force: true }); }
+  } finally { await rm(workspace, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); }
 });
 
 test('simultaneous CLI target and model saves keep every successful change', async () => {
@@ -231,7 +231,7 @@ test('simultaneous CLI target and model saves keep every successful change', asy
     assert.equal(config.planner.model, 'planner-v1');
     assert.equal(config.agent.model, 'agent-v1');
     assert.deepEqual((await readdir(workspace)).filter(name => name.startsWith('.flowqa-config-')), []);
-  } finally { await rm(workspace, { recursive: true, force: true }); }
+  } finally { await rm(workspace, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); }
 });
 test('CLI connect canonicalizes new roots but retains old root spelling on re-registration', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'flow-qa-root-cli-'));
@@ -249,7 +249,7 @@ test('CLI connect canonicalizes new roots but retains old root spelling on re-re
     assert.equal((await saved('legacy')).url, 'http://127.0.0.1:43982/');
     await qa('connect', 'legacy', '--url', 'http://127.0.0.1:43982/path/');
     assert.equal((await saved('legacy')).url, 'http://127.0.0.1:43982/path/');
-  } finally { await rm(dir, { recursive: true, force: true }); }
+  } finally { await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); }
 });
 test('saved report renders normalized results in both languages and preserves older Markdown', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'flow-qa-saved-report-'));
@@ -293,7 +293,7 @@ test('saved report renders normalized results in both languages and preserves ol
       await writeFile(join(run, 'qa-report.json'), JSON.stringify(invalid));
       assert.equal((await qa('en')).stdout.trim(), saved.trim());
     }
-  } finally { await rm(dir, { recursive: true, force: true }); }
+  } finally { await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); }
 });
 
 test('CLI selects repeated case IDs without executing or hiding unselected cases as passes', async () => {
@@ -360,7 +360,7 @@ test('CLI supports a separate workspace, prompt handoff, validation and safe gen
     await assert.rejects(qa('generate', 'cases/task-flow.json'), (e: unknown) => (e as { code: number }).code === 2);
     assert.equal(await readFile(join(dir, 'generated/task-flow.e2e.ts'), 'utf8'), before);
     await assert.rejects(qa('does-not-exist'), (e: unknown) => (e as { code: number }).code === 2);
-  } finally { await rm(dir, { recursive: true, force: true }); }
+  } finally { await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); }
 });
 
 test('CLI saves only generic model metadata and rejects removed provider options', async () => {
@@ -388,7 +388,7 @@ test('CLI saves only generic model metadata and rejects removed provider options
     await assert.rejects(qa('browser', 'other'), (e: unknown) => {
       assert.equal((e as { code: number }).code, 2); return true;
     });
-  } finally { await rm(dir, { recursive: true, force: true }); }
+  } finally { await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); }
 });
 
 test('doctor reports planner and agent API key readiness without exposing key values', async () => {
@@ -438,7 +438,7 @@ test('doctor reports planner and agent API key readiness without exposing key va
       for (const line of lines) assert.ok(stdout.split('\n').includes(line), `Missing doctor line: ${line}`);
       assert.doesNotMatch(stdout, /fixture-secret-never-print/);
     }
-  } finally { await rm(dir, { recursive: true, force: true }); }
+  } finally { await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); }
 });
 
 test('browser installer uses the installed Playwright CLI and opts into system dependencies explicitly', () => {
@@ -477,7 +477,7 @@ test('CLI defaults to English, supports Korean, and keeps generated example cont
     const override = await exec(process.execPath, [bin, 'validate', 'cases/task-flow.json', '--workspace', dir, '--lang', 'en'],
       { env: { ...process.env, FLOW_QA_LANG: 'ko' } });
     assert.match(override.stdout, /3 valid cases/);
-  } finally { await rm(dir, { recursive: true, force: true }); }
+  } finally { await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); }
 });
 
 test('CLI authors native cases before target setup and saves user-selected iOS and Android apps', async () => {
@@ -522,7 +522,7 @@ test('CLI authors native cases before target setup and saves user-selected iOS a
     assert.match(doctor.stdout, /@e2e-dev\/mobile: 0\.12\.5/);
     assert.match(doctor.stdout, /모바일 대상 ios-test/);
     assert.match(doctor.stdout, /앱을 설치하거나 실행하지 않습니다/);
-  } finally { await rm(dir, { recursive: true, force: true }); }
+  } finally { await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); }
 });
 
 test('CLI report comparison distinguishes mobile device and app identities', async () => {
@@ -537,7 +537,7 @@ test('CLI report comparison distinguishes mobile device and app identities', asy
     }
     assert.match((await qa('compare', 'before', 'same')).stdout, /Comparing the same suite, target and case selection/);
     for (const changed of ['device', 'app']) assert.match((await qa('compare', 'before', changed)).stdout, /Suite, target or case selection differs/);
-  } finally { await rm(dir, { recursive: true, force: true }); }
+  } finally { await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); }
 });
 
 test('CLI compares archived reports whose bare roots differ only by one slash', async () => {
@@ -551,7 +551,7 @@ test('CLI compares archived reports whose bare roots differ only by one slash', 
     }
     assert.match((await qa('compare', 'before', 'after')).stdout, /Comparing the same suite, target and case selection/);
     assert.match((await qa('compare', 'before', 'other')).stdout, /Suite, target or case selection differs/);
-  } finally { await rm(dir, { recursive: true, force: true }); }
+  } finally { await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); }
 });
 test('CLI compare shows authored step evidence when both saved runs contain verified links', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'flow-qa-step-cli-'));
@@ -599,7 +599,7 @@ test('CLI compare shows authored step evidence when both saved runs contain veri
     const legacy = (await qa('compare', 'before', 'after')).stdout;
     assert.match(legacy, /C1: passed → failed/);
     assert.doesNotMatch(legacy, /first differing step/);
-  } finally { await rm(dir, { recursive: true, force: true }); }
+  } finally { await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); }
 });
 test('CLI compare rejects an unknown archived case status instead of reporting a transition', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'flow-qa-invalid-compare-'));
@@ -618,5 +618,5 @@ test('CLI compare rejects an unknown archived case status instead of reporting a
       assert.match(result.stderr, /not a valid QA report/);
       return true;
     });
-  } finally { await rm(dir, { recursive: true, force: true }); }
+  } finally { await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); }
 });
