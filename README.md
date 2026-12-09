@@ -120,13 +120,38 @@ Reports and raw evidence can contain data from the tested app. `.flowqa/` is Git
 
 ![QA report from three real passing cases](https://raw.githubusercontent.com/hyeonse-swing/flow-qa/main/docs/media/flow-qa-report.png)
 
+## Programmatic API
+
+From `0.15.0`, `@ihyeon/flow-qa` exports a typed programmatic API with TypeScript declarations (supporting both ESM `import` and CommonJS `require('@ihyeon/flow-qa')` on Node.js `^22.22.3 || ^24.8.0 || >=26.0.0`):
+
+```ts
+import {
+  validateSuite,
+  parseSuite,
+  compileSuite,
+  runSuite,
+  readSavedReport,
+  prepareRerunSelection,
+  compareReports,
+  renderMarkdown,
+} from '@ihyeon/flow-qa';
+
+const result = validateSuite(unknownJson);
+if (result.ok) {
+  const script = compileSuite(result.suite);
+}
+```
+
+Importing `@ihyeon/flow-qa` does not eagerly load Playwright, `e2e`, mobile runtimes, or model packages. Additional exported helpers include `parseConfig`, `validateConfig`, `initWorkspace`, `readConfig`, `writeConfig`, `readSuite`, `verifySuiteSource`, `selectCases`, `runJourney`, `compareCaseSteps`, `renderComparisonMarkdown`, `buildPlanningPrompt`, `planFlow`, `createAgentHandoff`, and `reviewAgentHandoff`.
+
 ## Compatibility
 
 - **Node.js**: `^22.22.3 || ^24.8.0 || >=26.0.0` (verified in CI on each floor plus `24.22.3` and `26.13.1`; lower 22.x/24.x releases are excluded by `e2e` and `@e2e-dev/mobile` engine constraints, and odd majors 23 and 25 are unsupported). Use the latest security-patched release (`22.23.5+`, `24.22.3+`, or `26.13.1+`).
-- **OS**: Verified in CI on Linux (`ubuntu-latest`) and macOS (`macos-latest`). Windows is supported on a best-effort basis via cross-platform Node/Playwright paths, but is not verified in CI.
-- **Browsers**: Web runs use Playwright Chromium (`flow-qa browser install`; add `--with-deps` on Linux when system libraries are missing).
+- **OS**: Linux (`ubuntu-latest`), macOS (`macos-latest`), and Windows (`windows-latest`) are included in the CI verification matrix.
+- **Module formats**: CLI (`flow-qa`), ESM `import`, and CommonJS `require('@ihyeon/flow-qa')` with bundled TypeScript `.d.ts` declarations.
+- **Browsers**: Web runs use Playwright Chromium (`flow-qa browser install`; add `--with-deps` on Linux when system libraries are missing). Do not install with `--omit=optional`: the underlying `e2e` engine relies on platform-native `oxc` bindings distributed as transitive optional dependencies.
 - **iOS / Android**: iOS Simulator requires macOS with Xcode (`xcrun simctl`) and a booted simulator with the target app installed. Android Emulator requires Android SDK Platform-Tools (`adb`) and a booted emulator with the target app installed. Flow QA checks readiness before a run and does not auto-install SDKs, devices, or apps.
-- **Not verified**: Windows CI, physical iOS/Android devices, Firefox/WebKit browsers, live third-party authenticated services, and remote model output quality.
+- **Not verified**: physical iOS/Android devices, Firefox/WebKit browsers, live third-party authenticated services, and remote model output quality.
 
 ## Implementation and credits
 

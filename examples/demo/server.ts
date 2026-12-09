@@ -1,3 +1,4 @@
+import { realpathSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { pathToFileURL } from 'node:url';
 
@@ -23,7 +24,7 @@ export async function startDemo(port = 4178) {
   if (!address || typeof address === 'string') throw new Error('No listening address');
   return { server, url: `http://127.0.0.1:${address.port}`, close: () => new Promise<void>((resolve, reject) => server.close((err) => err ? reject(err) : resolve())) };
 }
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
   const demo = await startDemo(Number(process.env.PORT ?? 4178));
   console.log(`Flow QA demo: ${demo.url}`);
   process.once('SIGINT', () => { void demo.close(); }); process.once('SIGTERM', () => { void demo.close(); });

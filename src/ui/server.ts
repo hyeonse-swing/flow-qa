@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from 'node:crypto';
-import { constants } from 'node:fs';
+import { constants, realpathSync } from 'node:fs';
 import { access, chmod, lstat, mkdir, open, readdir, realpath, rename, stat, unlink } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import path from 'node:path';
@@ -43,12 +43,12 @@ type RunCandidate = { id: string; finished: number; started: number };
 type RunSummary = { runId: string; suiteId: string; status: QAReport['status']; startedAt: string; finishedAt: string;
   caseCount: number; passedCount: number; target: QAReport['target']; selection?: QAReport['selection']; parentRunId?: string };
 const FILE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,159}$/;
-const MODULE_DIR = path.dirname(fileURLToPath(import.meta.url));
+const MODULE_DIR = realpathSync(path.dirname(fileURLToPath(import.meta.url)));
 const PUBLIC_DIR = path.join(MODULE_DIR, 'public');
 const IS_BUILT = import.meta.url.endsWith('.js');
 const designSystemAsset = (name: 'tokens.css' | 'components.css' | 'preferences') => IS_BUILT
   ? path.join(MODULE_DIR, 'design-system', name === 'preferences' ? 'preferences.js' : name)
-  : fileURLToPath(import.meta.resolve(`@hyeonse/design-system/${name}`));
+  : realpathSync(fileURLToPath(import.meta.resolve(`@hyeonse/design-system/${name}`)));
 const preferenceModule = (await import(IS_BUILT
   ? pathToFileURL(designSystemAsset('preferences')).href
   : '@hyeonse/design-system/preferences')) as typeof import('@hyeonse/design-system/preferences');
@@ -285,7 +285,8 @@ export async function startUIServer(options: UIServerOptions): Promise<UIServerH
       throw error;
     }
     if (!info.isFile() || info.isSymbolicLink() || info.size > limit || await realpath(file) !== file) notFound();
-    const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW);
+    const noFollow = process.platform === 'win32' ? 0 : constants.O_NOFOLLOW;
+    const handle = await open(file, constants.O_RDONLY | noFollow);
     try {
       const opened = await handle.stat();
       if (!opened.isFile() || opened.size > limit) notFound();
@@ -296,7 +297,8 @@ export async function startUIServer(options: UIServerOptions): Promise<UIServerH
     return (await readRegularBytes(root, name, limit)).toString('utf8');
   }
   async function writeNew(root: string, name: string, content: string): Promise<void> {
-    const handle = await open(path.join(root, name), constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
+    const noFollow = process.platform === 'win32' ? 0 : constants.O_NOFOLLOW;
+    const handle = await open(path.join(root, name), constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | noFollow, 0o600);
     try { await handle.writeFile(content, 'utf8'); }
     finally { await handle.close(); }
   }
@@ -816,8 +818,10 @@ export async function startUIServer(options: UIServerOptions): Promise<UIServerH
   const privateRoot = await directory(['.flowqa'], true);
   const runsRoot = await directory(['.flowqa', 'runs'], true);
   if (!privateRoot || !runsRoot) throw new Error('Could not prepare the run records directory.');
-  await chmod(privateRoot, 0o700);
-  await chmod(runsRoot, 0o700);
+  if (process.platform !== 'win32') {
+    await chmod(privateRoot, 0o700);
+    await chmod(runsRoot, 0o700);
+  }
   try { await writeNew(privateRoot, '.gitignore', '*\n'); }
   catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; }
   if (!(await readRegular(privateRoot, '.gitignore', 4096)).split(/\r?\n/).includes('*')) {

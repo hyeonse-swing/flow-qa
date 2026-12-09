@@ -4,8 +4,15 @@ import type { Config, Suite } from './schema.ts';
 import { targetFingerprint } from './targets.ts';
 import { sha256 } from './workspace.ts';
 
+export interface PreparedRerunSelection {
+  caseIds: string[];
+  targetName: string;
+  targetFingerprint: string;
+  targetMatches: boolean;
+}
+
 /** Keep CLI and UI reruns tied to the same saved suite, cases, and target. */
-export function prepareRerunSelection(previous: QAReport, suite: Suite, settings: Config) {
+export function prepareRerunSelection(previous: QAReport, suite: Suite, settings: Config): PreparedRerunSelection {
   if (sha256(`${JSON.stringify(suite, null, 2)}\n`) !== previous.suiteHash) {
     throw new Error('The saved case file changed since this run. Review it before rerunning.');
   }

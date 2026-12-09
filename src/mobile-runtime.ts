@@ -28,12 +28,26 @@ export function isIosSimulatorId(value: string): boolean { return IOS_UDID.test(
 // agent-device's --device name lookup is case-insensitive and treats _ as a space.
 const normalizedName = (value: string): string => value.replaceAll('_', ' ').replace(/\s+/g, ' ').trim().toLowerCase();
 
+export const MOBILE_PACKAGES_MISSING_MESSAGE = 'Mobile runtime packages (@e2e-dev/mobile, agent-device) are not installed. Reinstall @ihyeon/flow-qa to run mobile tests.';
+
+class MissingMobilePackagesError extends Error {}
+
+function isModuleNotFound(error: unknown): boolean {
+  const code = (error as { code?: unknown })?.code;
+  return code === 'ERR_MODULE_NOT_FOUND' || code === 'MODULE_NOT_FOUND';
+}
+
 async function localDevices(platform: MobileTarget['platform']): Promise<readonly MobileDevice[]> {
   // Resolve both packages only when a user starts a native run. Listing devices
   // reads the local inventory; it does not boot a simulator or install an app.
-  await import('@e2e-dev/mobile');
-  const { createAgentDeviceClient } = await import('agent-device');
-  return createAgentDeviceClient().devices.list({ platform });
+  try {
+    await import('@e2e-dev/mobile');
+    const { createAgentDeviceClient } = await import('agent-device');
+    return createAgentDeviceClient().devices.list({ platform });
+  } catch (error) {
+    if (isModuleNotFound(error)) throw new MissingMobilePackagesError(MOBILE_PACKAGES_MISSING_MESSAGE);
+    throw error;
+  }
 }
 
 async function boundedInventory(list: ListMobileDevices, platform: MobileTarget['platform']): Promise<readonly MobileDevice[]> {
@@ -54,7 +68,10 @@ async function boundedInventory(list: ListMobileDevices, platform: MobileTarget[
 export async function mobileReadiness(target: MobileTarget, listDevices: ListMobileDevices = localDevices): Promise<MobileReadiness> {
   let inventory: readonly MobileDevice[];
   try { inventory = await boundedInventory(listDevices, target.platform); }
-  catch { return { ready: false, reason: 'Mobile runtime or device inventory is unavailable.' }; }
+  catch (error) {
+    if (error instanceof MissingMobilePackagesError) return { ready: false, reason: error.message };
+    return { ready: false, reason: 'Mobile runtime or device inventory is unavailable.' };
+  }
 
   const platformDevices = inventory.filter((device) => device.platform === target.platform);
   const ids = platformDevices.filter((device) => device.id === target.device
@@ -76,10 +93,14 @@ export async function mobileReadiness(target: MobileTarget, listDevices: ListMob
 }
 
 /** Check only virtual devices whose installed apps can be queried without launching the app. */
-export const checkMobileApp: CheckMobileApp = async (target, sdkDevice) => {
+export async function checkMobileAppWith(
+  target: MobileTarget,
+  sdkDevice: string,
+  runCommand: (file: string, args: readonly string[], options: { timeout: number; maxBuffer: number }) => Promise<{ stdout: string }> = execFileAsync,
+): Promise<'installed' | 'missing' | 'unknown'> {
   if (target.platform === 'ios' && isIosSimulatorId(sdkDevice)) {
     try {
-      await execFileAsync('xcrun', ['simctl', 'get_app_container', sdkDevice, target.bundleId, 'app'], { timeout: 10_000, maxBuffer: 64 * 1024 });
+      await runCommand('xcrun', ['simctl', 'get_app_container', sdkDevice, target.bundleId, 'app'], { timeout: 10_000, maxBuffer: 64 * 1024 });
       return 'installed';
     } catch (error) {
       const result = error as { code?: number | string; stderr?: string };
@@ -88,7 +109,7 @@ export const checkMobileApp: CheckMobileApp = async (target, sdkDevice) => {
   }
   if (target.platform === 'android' && ANDROID_EMULATOR.test(sdkDevice)) {
     try {
-      const { stdout } = await execFileAsync('adb', ['-s', sdkDevice, 'shell', 'pm', 'path', target.bundleId], { timeout: 10_000, maxBuffer: 64 * 1024 });
+      const { stdout } = await runCommand('adb', ['-s', sdkDevice, 'shell', 'pm', 'path', target.bundleId], { timeout: 10_000, maxBuffer: 64 * 1024 });
       return stdout.split(/\r?\n/).some((line) => line.startsWith('package:')) ? 'installed' : stdout.trim() === '' ? 'missing' : 'unknown';
     } catch (error) {
       // Android's `pm path` exits 1 with no output when a package is absent.
@@ -98,7 +119,10 @@ export const checkMobileApp: CheckMobileApp = async (target, sdkDevice) => {
     }
   }
   return 'unknown';
-};
+}
+
+/** Check only virtual devices whose installed apps can be queried without launching the app. */
+export const checkMobileApp: CheckMobileApp = (target, sdkDevice) => checkMobileAppWith(target, sdkDevice);
 
 /** Avoid simultaneous runs on the same device within this process. */
 export function acquireMobileDevice(platform: MobileTarget['platform'], deviceId: string): (() => void) | undefined {

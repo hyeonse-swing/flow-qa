@@ -42,16 +42,32 @@ function agentCase(testCase: Suite['cases'][number]): boolean {
   return testCase.steps.some((step) => step.type === 'act' || step.type === 'assertAgent');
 }
 
-function packageModule(specifier: string): string {
-  return import.meta.resolve(specifier);
+const MOBILE_PACKAGES_MISSING = 'Mobile runtime packages (@e2e-dev/mobile, agent-device) are not installed. Reinstall @ihyeon/flow-qa to run mobile tests.';
+const AGENT_PACKAGES_MISSING = 'AI agent runtime packages (ai, @ai-sdk/openai-compatible) are not installed. Reinstall @ihyeon/flow-qa to run act/assertAgent steps.';
+
+function packageModule(specifier: string, missingMessage?: string): string {
+  try { return import.meta.resolve(specifier); }
+  catch (error) {
+    const code = (error as { code?: unknown })?.code;
+    if (missingMessage && (code === 'ERR_MODULE_NOT_FOUND' || code === 'MODULE_NOT_FOUND')) {
+      throw new BlockedRun(missingMessage);
+    }
+    throw error;
+  }
+}
+
+function hasInstalledPackage(specifier: string): boolean {
+  try { import.meta.resolve(specifier); return true; }
+  catch { return false; }
 }
 
 function compiledTest(suite: Suite, target: Target): { source: string; stepMap: CompiledStepMap } {
   const compiled = compileSuiteWithStepMap(suite, target);
-  return { ...compiled, source: compiled.source
-    .replace("from '@e2e-dev/web'", `from ${JSON.stringify(packageModule('@e2e-dev/web'))}`)
-    .replace("from '@e2e-dev/mobile'", `from ${JSON.stringify(packageModule('@e2e-dev/mobile'))}`)
-    .replace("from 'e2e'", `from ${JSON.stringify(packageModule('e2e'))}`) };
+  const mobile = target.kind === 'mobile';
+  const engineImport = mobile
+    ? compiled.source.replace("from '@e2e-dev/mobile'", () => `from ${JSON.stringify(packageModule('@e2e-dev/mobile', MOBILE_PACKAGES_MISSING))}`)
+    : compiled.source.replace("from '@e2e-dev/web'", () => `from ${JSON.stringify(packageModule('@e2e-dev/web'))}`);
+  return { ...compiled, source: engineImport.replace("from 'e2e'", () => `from ${JSON.stringify(packageModule('e2e'))}`) };
 }
 
 function generatedConfig(suite: Suite, config: Config, options: RunSuiteOptions, agentAvailable: boolean, runId: string, sdkDevice?: string, iosSimulator = false): string {
@@ -60,17 +76,17 @@ function generatedConfig(suite: Suite, config: Config, options: RunSuiteOptions,
   if (!target) throw new Error(`Target not found: ${targetName}`);
   const mobile = target.kind === 'mobile';
   const lines = mobile
-    ? [`import { mobile } from ${JSON.stringify(packageModule('@e2e-dev/mobile'))};`]
+    ? [`import { mobile } from ${JSON.stringify(packageModule('@e2e-dev/mobile', MOBILE_PACKAGES_MISSING))};`]
     : [`import { web } from ${JSON.stringify(packageModule('@e2e-dev/web'))};`];
   if (mobile) {
-    if (agentAvailable) lines.push(`import { mobileTools } from ${JSON.stringify(packageModule('@e2e-dev/mobile/tools'))};`);
+    if (agentAvailable) lines.push(`import { mobileTools } from ${JSON.stringify(packageModule('@e2e-dev/mobile/tools', MOBILE_PACKAGES_MISSING))};`);
     lines.push(`const engine = mobile({ platform: ${JSON.stringify(target.platform)}, device: ${JSON.stringify(sdkDevice ?? target.device)}, session: ${JSON.stringify(runId)} });`);
   }
   if (mobile && iosSimulator) {
     lines.push(`import { withIosSimulatorTaps } from ${JSON.stringify(new URL(import.meta.url.endsWith('.ts') ? './ios-simulator-tap.ts' : './ios-simulator-tap.js', import.meta.url).href)};`);
     lines.push(`const targetEngine = withIosSimulatorTaps(engine, ${JSON.stringify(runId)}, ${JSON.stringify(target.bundleId)});`);
   }
-  if (agentAvailable) lines.push(`import { createOpenAICompatible } from ${JSON.stringify(packageModule('@ai-sdk/openai-compatible'))};`);
+  if (agentAvailable) lines.push(`import { createOpenAICompatible } from ${JSON.stringify(packageModule('@ai-sdk/openai-compatible', AGENT_PACKAGES_MISSING))};`);
   const agent = config.agent;
   const agents = agentAvailable && agent ? `,
   agents: { default: { model: createOpenAICompatible({
@@ -237,6 +253,9 @@ export async function runSuite(options: RunSuiteOptions): Promise<RunSuiteResult
     let sdkDevice: string | undefined;
     let iosSimulator = false;
     if (selectedTarget.kind === 'mobile') {
+      if (!hasInstalledPackage('@e2e-dev/mobile') || !hasInstalledPackage('agent-device')) {
+        blockAll(executionSuite, MOBILE_PACKAGES_MISSING);
+      }
       const mobileRuntime = await import('./mobile-runtime.ts');
       if (runnable.length > 0 && !options.signal?.aborted) {
         const readiness = await mobileRuntime.mobileReadiness(selectedTarget, options.listMobileDevices);
@@ -253,10 +272,13 @@ export async function runSuite(options: RunSuiteOptions): Promise<RunSuiteResult
       iosSimulator = selectedTarget.platform === 'ios' && process.platform === 'darwin'
         && mobileRuntime.isIosSimulatorId(sdkDevice ?? selectedTarget.device);
     }
+    const agentAvailable = runnable.some(agentCase);
+    if (agentAvailable && (!hasInstalledPackage('ai') || !hasInstalledPackage('@ai-sdk/openai-compatible'))) {
+      blockAll(executionSuite, AGENT_PACKAGES_MISSING);
+    }
     const executable = runnableSuite(executionSuite, blocked);
     const testFile = path.join(runDir, TEST_FILE);
     const configFile = path.join(runDir, CONFIG_FILE);
-    const agentAvailable = runnable.some(agentCase);
     const compiled = compiledTest(executable, selectedTarget);
     stepMap = compiled.stepMap;
     await writeFile(testFile, compiled.source, { mode: 0o600 });

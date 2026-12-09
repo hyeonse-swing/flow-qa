@@ -5,7 +5,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { playwrightInstallInvocation } from '../src/cli.ts';
 import { failureReport, normalizeReport1 } from '../src/report.ts';
@@ -38,8 +38,8 @@ registerHooks({ resolve(specifier, context, nextResolve) {
   }
   return nextResolve(specifier, context);
 }});\n`);
-    assert.equal((await exec(process.execPath, ['--import', blockAllHeavy, bin, '--version'])).stdout.trim(), pkgVersion);
-    assert.match((await exec(process.execPath, ['--import', blockAllHeavy, bin, '--help'])).stdout, /Usage:/);
+    assert.equal((await exec(process.execPath, ['--import', pathToFileURL(blockAllHeavy).href, bin, '--version'])).stdout.trim(), pkgVersion);
+    assert.match((await exec(process.execPath, ['--import', pathToFileURL(blockAllHeavy).href, bin, '--help'])).stdout, /Usage:/);
 
     await exec(process.execPath, [bin, 'init', '--workspace', dir]);
     const runId = randomUUID();
@@ -62,7 +62,7 @@ registerHooks({ resolve(specifier, context, nextResolve) {
   }
   return nextResolve(specifier, context);
 }});\n`);
-    const light = (...args: string[]) => exec(process.execPath, ['--import', blockRuntime, bin, ...args, '--workspace', dir]);
+    const light = (...args: string[]) => exec(process.execPath, ['--import', pathToFileURL(blockRuntime).href, bin, ...args, '--workspace', dir]);
     assert.match((await light('validate', 'cases/task-flow.json')).stdout, /3 valid cases/);
     assert.match((await light('report', `.flowqa/runs/${runId}`)).stdout, /QA results|Saved report/);
     assert.match((await light('reruns', `.flowqa/runs/${runId}`)).stdout, /No runs were prepared/);
@@ -109,7 +109,8 @@ test('reruns uses recorded chronology, keeps undated children, and prints reusab
     await writeFile(join(runPath(ids.broken), 'qa-report.json'), '{invalid');
     await save(ids.linked, ids.parent);
     await rm(runPath(ids.linked), { recursive: true });
-    await symlink(runPath(ids.parent), runPath(ids.linked));
+    const dirLinkType = process.platform === 'win32' ? 'junction' : undefined;
+    await symlink(runPath(ids.parent), runPath(ids.linked), dirLinkType);
     await utimes(runPath(ids.older), new Date('2026-11-25T00:00:00.000Z'), new Date('2026-11-25T00:00:00.000Z'));
     await utimes(runPath(ids.newer), new Date('2026-11-25T00:01:00.000Z'), new Date('2026-11-25T00:01:00.000Z'));
     await writeFile(join(runPath(ids.older), 'note.txt'), 'Follow-up on the earlier run');
@@ -130,13 +131,13 @@ test('reruns uses recorded chronology, keeps undated children, and prints reusab
     assert.match((await qa('reruns', `.flowqa/runs/${ids.grandchild}`, '--lang', 'ko')).stdout, /재실행이 없습니다/);
     const runsRoot = join(workspace, '.flowqa', 'runs');
     await rename(runsRoot, join(workspace, 'saved-runs'));
-    await symlink(join(workspace, 'saved-runs'), runsRoot);
+    await symlink(join(workspace, 'saved-runs'), runsRoot, dirLinkType);
     await assert.rejects(qa('reruns', `.flowqa/runs/${ids.parent}`), /Invalid workspace run path/);
     await rm(runsRoot);
     await rename(join(workspace, 'saved-runs'), runsRoot);
     const flowqa = join(workspace, '.flowqa');
     await rename(flowqa, join(workspace, 'saved-flowqa'));
-    await symlink(join(workspace, 'saved-flowqa'), flowqa);
+    await symlink(join(workspace, 'saved-flowqa'), flowqa, dirLinkType);
     await assert.rejects(qa('reruns', `.flowqa/runs/${ids.parent}`), /Invalid workspace run path/);
   } finally {
     await rm(workspace, { recursive: true, force: true });
@@ -208,7 +209,7 @@ test('CLI rerun validates saved inputs without starting an unsafe run', async ()
     await assert.rejects(qa('rerun', `.flowqa/runs/${originalId}`, '--dry-run'), /No saved case file matches/);
 
     const linkedId = randomUUID();
-    await symlink(join(runsRoot, originalId), join(runsRoot, linkedId));
+    await symlink(join(runsRoot, originalId), join(runsRoot, linkedId), process.platform === 'win32' ? 'junction' : undefined);
     await assert.rejects(qa('rerun', `.flowqa/runs/${linkedId}`), /Choose a saved run/);
     assert.equal((await readdir(runsRoot)).length, before + 1, 'No failed preflight created a run.');
   } finally { await rm(workspace, { recursive: true, force: true }); }
@@ -443,7 +444,7 @@ test('doctor reports planner and agent API key readiness without exposing key va
 test('browser installer uses the installed Playwright CLI and opts into system dependencies explicitly', () => {
   const normal = playwrightInstallInvocation();
   assert.equal(normal.command, process.execPath);
-  assert.match(normal.args[0]!, /playwright\/cli\.js$/);
+  assert.match(normal.args[0]!, /playwright[/\\]cli\.js$/);
   assert.deepEqual(normal.args.slice(1), ['install', 'chromium']);
   const withDeps = playwrightInstallInvocation(true);
   assert.equal(withDeps.command, process.execPath);
