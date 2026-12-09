@@ -49,10 +49,33 @@ jobs:
         if: runner.os != 'Linux'
         run: npm run qa -- browser install
       - run: npm run demo:smoke
-      - run: npm run smoke:steps
-      - run: npm run smoke:ui
+      # Upstream e2e@0.22.0's internal/source.js FRAME_PATTERN omits Windows drive letters,
+      # so per-step source-line comparison is only available on Linux/macOS.
+      - if: runner.os != 'Windows'
+        run: npm run smoke:steps
+      - if: runner.os != 'Windows'
+        run: npm run smoke:ui
       - run: npm run check:package
-      - run: npm run smoke:package
+      - if: runner.os != 'Windows'
+        run: npm run smoke:package
+      - name: Verify packed consumer on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $packDir = Join-Path $env:RUNNER_TEMP "flowqa-pack"
+          $consumer = Join-Path $env:RUNNER_TEMP "한글 소비 폴더/app 01"
+          New-Item -ItemType Directory -Force -Path $packDir, $consumer | Out-Null
+          $tgz = (npm pack --pack-destination $packDir --silent | Select-Object -Last 1).Trim()
+          Push-Location $consumer
+          npm init -y | Out-Null
+          npm install --no-audit --no-fund (Join-Path $packDir $tgz)
+          $ver = (& .\node_modules\.bin\flow-qa.cmd --version).Trim()
+          if ($ver -ne (node -p "require('./node_modules/@ihyeon/flow-qa/package.json').version")) { throw "Version mismatch: $ver" }
+          node -e "const api = require('@ihyeon/flow-qa'); if (typeof api.validateSuite !== 'function') process.exit(1);"
+          node --input-type=module -e "import { validateSuite } from '@ihyeon/flow-qa'; if (typeof validateSuite !== 'function') process.exit(1);"
+          & .\node_modules\.bin\flow-qa.cmd init workspace
+          & .\node_modules\.bin\flow-qa.cmd validate workspace/cases/example.json --workspace workspace
+          Pop-Location
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:

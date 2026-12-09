@@ -147,7 +147,7 @@ Importing `@ihyeon/flow-qa` does not eagerly load Playwright, `e2e`, mobile runt
 ## Compatibility
 
 - **Node.js**: `^22.22.3 || ^24.8.0 || >=26.0.0` (verified in CI on each floor plus `24.22.3` and `26.13.1`; lower 22.x/24.x releases are excluded by `e2e` and `@e2e-dev/mobile` engine constraints, and odd majors 23 and 25 are unsupported). Use the latest security-patched release (`22.23.5+`, `24.22.3+`, or `26.13.1+`).
-- **OS**: Linux (`ubuntu-latest`), macOS (`macos-latest`), and Windows (`windows-latest`) are included in the CI verification matrix.
+- **OS**: Linux (`ubuntu-latest`), macOS (`macos-latest`), and Windows (`windows-latest`) are verified in CI. On Windows, CLI/API tests, Chromium web runs, and packed-consumer installs are verified; per-step source-line comparison (`stepComparison`) is unavailable under `e2e@0.22.0` because upstream stack-frame parsing omits Windows drive letters.
 - **Module formats**: CLI (`flow-qa`), ESM `import`, and CommonJS `require('@ihyeon/flow-qa')` with bundled TypeScript `.d.ts` declarations.
 - **Browsers**: Web runs use Playwright Chromium (`flow-qa browser install`; add `--with-deps` on Linux when system libraries are missing). Do not install with `--omit=optional`: the underlying `e2e` engine relies on platform-native `oxc` bindings distributed as transitive optional dependencies.
 - **iOS / Android**: iOS Simulator requires macOS with Xcode (`xcrun simctl`) and a booted simulator with the target app installed. Android Emulator requires Android SDK Platform-Tools (`adb`) and a booted emulator with the target app installed. Flow QA checks readiness before a run and does not auto-install SDKs, devices, or apps.
