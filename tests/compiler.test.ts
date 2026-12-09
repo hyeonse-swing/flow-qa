@@ -112,7 +112,7 @@ test('native compiler emits escaped mobile actions without a browser fixture and
     target: ts.ScriptTarget.ES2023, strict: true, skipLibCheck: true, noEmit: true, types: ['node'] };
   const host = ts.createCompilerHost(options);
   const original = host.getSourceFile.bind(host);
-  host.getSourceFile = (name, languageVersion, onError, shouldCreateNewSourceFile) => name === fileName
+  host.getSourceFile = (name, languageVersion, onError, shouldCreateNewSourceFile) => path.resolve(name) === fileName
     ? ts.createSourceFile(name, output, languageVersion, true)
     : original(name, languageVersion, onError, shouldCreateNewSourceFile);
   const program = ts.createProgram([fileName], options, host);
@@ -148,7 +148,7 @@ test('Android Settings uses a verified foreground launch while other apps retain
     target: ts.ScriptTarget.ES2023, strict: true, skipLibCheck: true, noEmit: true, types: ['node'] };
   const host = ts.createCompilerHost(options);
   const original = host.getSourceFile.bind(host);
-  host.getSourceFile = (name, languageVersion, onError, shouldCreateNewSourceFile) => name === fileName
+  host.getSourceFile = (name, languageVersion, onError, shouldCreateNewSourceFile) => path.resolve(name) === fileName
     ? ts.createSourceFile(name, output, languageVersion, true)
     : original(name, languageVersion, onError, shouldCreateNewSourceFile);
   const program = ts.createProgram([fileName], options, host);

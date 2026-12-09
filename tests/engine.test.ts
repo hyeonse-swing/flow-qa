@@ -167,7 +167,7 @@ test('native config binds mobile engine and agent tools to the ready physical de
     target: ts.ScriptTarget.ES2023, strict: true, skipLibCheck: true, noEmit: true, types: ['node'] };
   const host = ts.createCompilerHost(compilerOptions);
   const original = host.getSourceFile.bind(host);
-  host.getSourceFile = (name, languageVersion, onError, shouldCreateNewSourceFile) => name === fileName
+  host.getSourceFile = (name, languageVersion, onError, shouldCreateNewSourceFile) => path.resolve(name) === fileName
     ? ts.createSourceFile(name, typed, languageVersion, true)
     : original(name, languageVersion, onError, shouldCreateNewSourceFile);
   const program = ts.createProgram([fileName], compilerOptions, host);
