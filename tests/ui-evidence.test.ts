@@ -25,9 +25,13 @@ test('evidence serves only approved report-selected files inside the run', async
       artifact.path = unsafe; await denied();
     }
     await writeFile(path.join(root, 'secret.txt'), 'secret');
-    await symlink(path.join(root, 'secret.txt'), path.join(run, 'raw/artifacts/link.txt'));
-    artifact.path = 'raw/artifacts/link.txt'; await denied();
-    await symlink(root, path.join(run, 'raw/artifacts/linked-directory'));
+    let linkedFile = false;
+    try { await symlink(path.join(root, 'secret.txt'), path.join(run, 'raw/artifacts/link.txt')); linkedFile = true; }
+    catch (error) {
+      if (!(process.platform === 'win32' && ['EPERM', 'EACCES'].includes((error as NodeJS.ErrnoException).code ?? ''))) throw error;
+    }
+    if (linkedFile) { artifact.path = 'raw/artifacts/link.txt'; await denied(); }
+    await symlink(root, path.join(run, 'raw/artifacts/linked-directory'), process.platform === 'win32' ? 'junction' : undefined);
     artifact.path = 'raw/artifacts/linked-directory/secret.txt'; await denied();
     artifact.path = 'raw/artifacts/case'; await denied();
     artifact.path = 'raw/artifacts/case/image.png';

@@ -3,7 +3,7 @@ import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { acquireMobileDevice, checkMobileApp, mobileReadiness, type MobileDevice } from '../src/mobile-runtime.ts';
+import { acquireMobileDevice, checkMobileApp, checkMobileAppWith, mobileReadiness, type MobileDevice } from '../src/mobile-runtime.ts';
 import { targetSchema } from '../src/schema.ts';
 
 const target = targetSchema.parse({ kind: 'mobile', platform: 'ios', bundleId: 'com.example.app', device: 'iPhone' });
@@ -12,10 +12,30 @@ if (target.kind !== 'mobile') throw new Error('Expected mobile test target.');
 test('readiness and the native engine use the same agent-device daemon version', () => {
   const flow = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
   const mobile = JSON.parse(readFileSync(new URL('../node_modules/@e2e-dev/mobile/package.json', import.meta.url), 'utf8'));
+  assert.equal(flow.dependencies['@e2e-dev/mobile'], mobile.version);
   assert.equal(flow.dependencies['agent-device'], mobile.dependencies['agent-device']);
 });
 
-test('Android app preflight recognizes adb package absence without hiding command failures', async () => {
+test('Android app preflight classifies adb package responses across platforms', async () => {
+  const android = targetSchema.parse({ kind: 'mobile', platform: 'android', bundleId: 'com.example.missing', device: 'emulator-5580' });
+  if (android.kind !== 'mobile') throw new Error('Expected Android target.');
+  const stub = async (_file: string, args: readonly string[]) => {
+    const bundleId = args.at(-1);
+    if (bundleId === 'com.example.installed') return { stdout: 'package:/data/app/installed.apk\r\n' };
+    if (bundleId === 'com.example.empty') return { stdout: '' };
+    if (bundleId === 'com.example.missing') throw Object.assign(new Error('exit 1'), { code: 1, stdout: '', stderr: '' });
+    if (bundleId === 'com.example.error') throw Object.assign(new Error('offline'), { code: 1, stdout: '', stderr: 'device offline\n' });
+    throw Object.assign(new Error('exit 2'), { code: 2, stdout: '', stderr: '' });
+  };
+  const status = (bundleId: string) => checkMobileAppWith({ ...android, bundleId }, 'emulator-5580', stub);
+  assert.equal(await status('com.example.installed'), 'installed');
+  assert.equal(await status('com.example.missing'), 'missing');
+  assert.equal(await status('com.example.empty'), 'missing');
+  assert.equal(await status('com.example.error'), 'unknown');
+  assert.equal(await status('com.example.exit2'), 'unknown');
+});
+
+test('Android app preflight recognizes adb package absence without hiding command failures', { skip: process.platform === 'win32' }, async () => {
   const directory = mkdtempSync(join(tmpdir(), 'flow-qa-adb-'));
   const originalPath = process.env.PATH;
   const adb = join(directory, 'adb');

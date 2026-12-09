@@ -4,6 +4,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { mkdtemp, mkdir, readFile, readdir, realpath, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { chromium } from 'playwright';
 
 const root = process.cwd();
@@ -36,6 +37,7 @@ try {
   // A consumer must not need Git to install the bundled design system.
   const guards = path.join(temp, 'no-git'); await mkdir(guards);
   await writeFile(path.join(guards, 'git'), '#!/bin/sh\necho "Git must not run during consumer installation" >&2\nexit 93\n', { mode: 0o755 });
+  await writeFile(path.join(guards, 'git.cmd'), '@echo off\r\necho Git must not run during consumer installation 1>&2\r\nexit /b 93\r\n');
   command([npmCLI, 'install', '--omit=dev', '--no-audit', '--no-fund', '--registry=https://registry.npmjs.org', packageSpec], consumer, {
     env: { ...process.env, PATH: `${guards}${path.delimiter}${process.env.PATH}` },
   });
@@ -74,7 +76,7 @@ registerHooks({ resolve(specifier, context, nextResolve) {
   if (/^(?:e2e|playwright|agent-device|@e2e-dev\\/)/.test(specifier)) throw new Error('Blocked runtime import: ' + specifier);
   return nextResolve(specifier, context);
 }});\n`);
-  const handoffArgs = ['--import', blockedImports, bin];
+  const handoffArgs = ['--import', pathToFileURL(blockedImports).href, bin];
   const handoffOutput = command([...handoffArgs, 'agent-handoff', 'cases/task-flow.json', '--target', 'demo', '--out', 'bundle', '--workspace', 'workspace'], consumer);
   assert.match(handoffOutput, /No test has run/);
   const bundle = path.join(consumer, 'workspace', 'bundle');
@@ -353,5 +355,5 @@ registerHooks({ resolve(specifier, context, nextResolve) {
     const force = setTimeout(() => child.kill('SIGKILL'), 12_000);
     await stopped; clearTimeout(force);
   }
-  await rm(temp, { recursive: true, force: true });
+  await rm(temp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 }

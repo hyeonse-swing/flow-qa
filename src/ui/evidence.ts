@@ -40,7 +40,8 @@ export async function readEvidence(runDir: string, report: QAReport, selection: 
       const info = await lstat(current);
       if (info.isSymbolicLink() || (index < parts.length - 1 ? !info.isDirectory() : !info.isFile()) || await realpath(current) !== current) throw new EvidenceError();
     }
-    const handle = await open(current, constants.O_RDONLY | constants.O_NOFOLLOW);
+    const noFollow = process.platform === 'win32' ? 0 : constants.O_NOFOLLOW;
+    const handle = await open(current, constants.O_RDONLY | noFollow);
     let body: Buffer;
     try {
       const info = await handle.stat();

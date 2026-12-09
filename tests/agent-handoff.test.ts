@@ -5,11 +5,19 @@ import { promisify } from 'node:util';
 import { mkdtemp, mkdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { agentResultSchema, reviewAgentHandoff } from '../src/agent-handoff.ts';
 
 const exec = promisify(execFile);
 const bin = fileURLToPath(new URL('../bin/flow-qa.mjs', import.meta.url));
+const dirSymlinkType = process.platform === 'win32' ? 'junction' : undefined;
+async function tryFileSymlink(target: string, linkPath: string): Promise<boolean> {
+  try { await symlink(target, linkPath); return true; }
+  catch (error) {
+    if (process.platform === 'win32' && ['EPERM', 'EACCES'].includes((error as NodeJS.ErrnoException).code ?? '')) return false;
+    throw error;
+  }
+}
 
 test('external agent handoff is private, selected, unrun and independent of engine imports', async () => {
   const workspace = await mkdtemp(join(tmpdir(), 'flowqa-agent-handoff-'));
@@ -27,7 +35,7 @@ registerHooks({ resolve(specifier, context, nextResolve) {
   if (/^(?:e2e|playwright|agent-device|@e2e-dev\\/)/.test(specifier)) throw new Error('Blocked runtime import: ' + specifier);
   return nextResolve(specifier, context);
 }});\n`);
-    const blocked = (...args: string[]) => exec(process.execPath, ['--import', hook, bin, ...args, '--workspace', workspace]);
+    const blocked = (...args: string[]) => exec(process.execPath, ['--import', pathToFileURL(hook).href, bin, ...args, '--workspace', workspace]);
     const handoff = await blocked('agent-handoff', 'cases/task-flow.json', '--target', 'preview', '--case', 'TC-001', '--out', 'bundle');
     assert.match(handoff.stdout, /No test has run/);
     const directory = join(workspace, 'bundle');
@@ -40,8 +48,10 @@ registerHooks({ resolve(specifier, context, nextResolve) {
     assert.deepEqual(request.selection, { caseIds: ['TC-001'], totalCases: 3 });
     assert.equal(request.sourceHash.length, 64);
     assert.doesNotMatch(requestText, /secret-model|FLOW_QA_PRIVATE_KEY|models\.example|Internal preview/);
-    assert.equal((await stat(directory)).mode & 0o777, 0o700);
-    assert.equal((await stat(join(directory, 'request.json'))).mode & 0o777, 0o600);
+    if (process.platform !== 'win32') {
+      assert.equal((await stat(directory)).mode & 0o777, 0o700);
+      assert.equal((await stat(join(directory, 'request.json'))).mode & 0o777, 0o600);
+    }
     const prompt = await readFile(join(directory, 'AGENT_PROMPT.md'), 'utf8');
     assert.match(prompt, /zero-based `stepIndex`/);
     assert.match(prompt, /For either observed status, omit `reason` and record the mismatch explanation in the assertion's `detail`/);
@@ -121,7 +131,7 @@ test('handoff refuses a linked parent before creating anything outside the works
   const qa = (...args: string[]) => exec(process.execPath, [bin, ...args, '--workspace', workspace]);
   try {
     await qa('init');
-    await symlink(outside, join(workspace, 'linked'));
+    await symlink(outside, join(workspace, 'linked'), dirSymlinkType);
     await assert.rejects(qa('agent-handoff', 'cases/task-flow.json', '--target', 'demo', '--out', 'linked/new/bundle'), (error: unknown) => {
       assert.match((error as { stderr: string }).stderr, /handoff parent contains a link/);
       return true;
@@ -170,9 +180,10 @@ test('agent review rejects missing or linked evidence, traversal, mismatched has
     await assert.rejects(review(), /ENOENT/);
     const outside = join(workspace, 'outside.txt');
     await writeFile(outside, 'No trusted screenshot');
-    await symlink(outside, join(directory, 'evidence', 'proof.txt'));
-    await assert.rejects(review(), /linked/);
-    await rm(join(directory, 'evidence', 'proof.txt'));
+    if (await tryFileSymlink(outside, join(directory, 'evidence', 'proof.txt'))) {
+      await assert.rejects(review(), /linked/);
+      await rm(join(directory, 'evidence', 'proof.txt'));
+    }
     await writeFile(join(directory, 'evidence', 'proof.txt'), 'Observed task text');
     const summary = await review();
     assert.match(summary, /Observed passed: 1/);

@@ -125,6 +125,14 @@ async function installedVersion(name: string, locale: Locale): Promise<string> {
   }
   throw new Error(localized(locale, `Could not find installed ${name} package information.`, `설치된 ${name} 패키지 정보를 찾지 못했습니다.`));
 }
+async function optionalInstalledVersion(name: string, locale: Locale): Promise<string | undefined> {
+  try { return await installedVersion(name, locale); }
+  catch (error) {
+    const code = (error as { code?: unknown })?.code;
+    if (code === 'ERR_MODULE_NOT_FOUND' || code === 'MODULE_NOT_FOUND') return undefined;
+    throw error;
+  }
+}
 async function chromiumInstalled(): Promise<boolean> {
   try {
     const { chromium } = await import('playwright');
@@ -155,7 +163,8 @@ async function readSafeFile(directory: string, name: string, limit: number): Pro
   if (!info.isFile() || info.isSymbolicLink() || info.size > limit || await realpath(path) !== path) {
     throw new Error('Invalid saved file path or size.');
   }
-  const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+  const noFollow = process.platform === 'win32' ? 0 : constants.O_NOFOLLOW;
+  const handle = await open(path, constants.O_RDONLY | noFollow);
   try {
     const opened = await handle.stat();
     if (!opened.isFile() || opened.size > limit) throw new Error('Invalid saved file path or size.');
@@ -597,9 +606,11 @@ export async function main(args: string[]): Promise<void> {
       const keyStatus = (apiKeyEnv: string | undefined) => !apiKeyEnv
         ? localized(locale, 'key environment variable not configured', '키 환경 변수 미지정')
         : localized(locale, `${apiKeyEnv}: ${process.env[apiKeyEnv] ? 'set' : 'missing'}`, `${apiKeyEnv}: ${process.env[apiKeyEnv] ? '설정됨' : '누락'}`);
-      for (const pkg of ['e2e', '@e2e-dev/web', '@e2e-dev/mobile', 'playwright']) {
+      for (const pkg of ['e2e', '@e2e-dev/web', 'playwright']) {
         console.log(`${pkg}: ${await installedVersion(pkg, locale)}`);
       }
+      const mobileVersion = await optionalInstalledVersion('@e2e-dev/mobile', locale);
+      console.log(`@e2e-dev/mobile: ${mobileVersion ?? localized(locale, 'not installed (reinstall @ihyeon/flow-qa for mobile runs)', '미설치 (모바일 실행 시 @ihyeon/flow-qa 재설치 필요)')}`);
       const hasChromium = await chromiumInstalled();
       console.log(localized(locale, `Node: ${process.version}\nChromium: ${hasChromium ? 'installed' : 'missing (flow-qa browser install)'}\nTargets: ${Object.keys(config.targets).join(', ') || 'none'}\nPlanner model: ${config.planner ? 'configured' : 'not configured (prompt handoff available)'}\nAgent model: ${config.agent ? 'configured' : 'not configured (deterministic tests available)'}`, `Node: ${process.version}\nChromium: ${hasChromium ? '설치됨' : '미설치 (flow-qa browser install)'}\n대상: ${Object.keys(config.targets).join(', ') || '없음'}\n설계 모델: ${config.planner ? '연결 설정됨' : '미연결 (프롬프트 전달 가능)'}\n실행 모델: ${config.agent ? '연결 설정됨' : '미연결 (고정 조작 테스트 가능)'}`));
       if (config.planner) console.log(localized(locale, `Planner API key: ${keyStatus(config.planner.apiKeyEnv)}`, `설계 모델 API 키: ${keyStatus(config.planner.apiKeyEnv)}`));

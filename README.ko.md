@@ -124,13 +124,38 @@ iPhone 시뮬레이터의 세로 화면에서 320×480 레거시 앱에 상하 �
 
 화면 설정은 브라우저에 저장하고 탭 간에 동기화합니다. 저장소를 사용할 수 없으면 현재 탭에만 적용된다는 안내가 나타나며, 이후 설정 변경이나 초기화가 정상 저장되면 안내가 사라집니다.
 
+## 프로그래매틱 API
+
+`0.15.0`부터 `@ihyeon/flow-qa`는 TypeScript 타입 선언(`.d.ts`)이 포함된 프로그래매틱 진입점을 제공해요. 지원 Node.js(`^22.22.3 || ^24.8.0 || >=26.0.0`)에서 ESM `import`와 CommonJS `require('@ihyeon/flow-qa')`를 모두 사용할 수 있어요.
+
+```ts
+import {
+  validateSuite,
+  parseSuite,
+  compileSuite,
+  runSuite,
+  readSavedReport,
+  prepareRerunSelection,
+  compareReports,
+  renderMarkdown,
+} from '@ihyeon/flow-qa';
+
+const result = validateSuite(unknownJson);
+if (result.ok) {
+  const script = compileSuite(result.suite);
+}
+```
+
+`@ihyeon/flow-qa`를 import하는 것만으로는 Playwright, `e2e`, 모바일 런타임, 모델 패키지를 미리 불러오지 않아요. `parseConfig`, `validateConfig`, `initWorkspace`, `readConfig`, `writeConfig`, `readSuite`, `verifySuiteSource`, `selectCases`, `runJourney`, `compareCaseSteps`, `renderComparisonMarkdown`, `buildPlanningPrompt`, `planFlow`, `createAgentHandoff`, `reviewAgentHandoff`도 함께 내보내요.
+
 ## 호환성
 
 - **Node.js**: `^22.22.3 || ^24.8.0 || >=26.0.0`을 지원해요(CI에서 각 최소 버전과 `24.22.3`, `26.13.1`을 검증하며, 더 낮은 22.x·24.x 버전은 `e2e`와 `@e2e-dev/mobile`의 엔진 하한 때문에 제외되고 홀수 메이저 23·25는 지원하지 않아요). 최신 보안 패치(`22.23.5+`, `24.22.3+`, `26.13.1+`) 사용을 권장해요.
-- **OS**: Linux(`ubuntu-latest`)와 macOS(`macos-latest`)에서 CI 검증을 수행해요. Windows는 크로스플랫폼 Node·Playwright 경로로 동작하도록 작성했지만 CI에서 직접 검증하지 않았어요.
-- **브라우저**: 웹 실행은 `flow-qa browser install`로 설치한 Playwright Chromium을 사용해요(Linux에서 시스템 라이브러리가 부족하면 `--with-deps` 추가).
+- **OS**: Linux(`ubuntu-latest`), macOS(`macos-latest`), Windows(`windows-latest`)를 CI 검증 매트릭스에 포함했어요.
+- **모듈 형식**: CLI(`flow-qa`), ESM `import`, CommonJS `require('@ihyeon/flow-qa')` 및 TypeScript `.d.ts` 타입 선언을 지원해요.
+- **브라우저**: 웹 실행은 `flow-qa browser install`로 설치한 Playwright Chromium을 사용해요(Linux에서 시스템 라이브러리가 부족하면 `--with-deps` 추가). 하위 `e2e` 엔진이 플랫폼별 네이티브 `oxc` 바인딩을 전이 `optionalDependencies`로 설치하므로 `--omit=optional` 옵션은 사용하지 마세요.
 - **iOS / Android**: iOS 시뮬레이터는 macOS의 Xcode(`xcrun simctl`)와 대상 앱이 설치된 부팅 상태 시뮬레이터가 필요해요. Android 에뮬레이터는 Android SDK Platform-Tools(`adb`)와 대상 앱이 설치된 부팅 상태 에뮬레이터가 필요해요. Flow QA는 실행 전 준비 상태만 확인하며 SDK·기기·앱을 자동 설치하지 않아요.
-- **미검증 범위**: Windows CI, 실제 iOS/Android 실기기, Firefox/WebKit 브라우저, 외부 인증 서비스의 실운영 환경, 원격 모델 응답 품질.
+- **미검증 범위**: 실제 iOS/Android 실기기, Firefox/WebKit 브라우저, 외부 인증 서비스의 실운영 환경, 원격 모델 응답 품질.
 
 ## 구현과 출처
 

@@ -103,7 +103,7 @@ test('loopback API rejects foreign host/origin/site, missing CSRF and oversized 
     assert.equal(valid.headers.get('access-control-allow-origin'), null);
     assert.match(valid.headers.get('content-security-policy') ?? '', /frame-ancestors 'none'/);
     assert.equal((await state(app.server)).suites[0]?.file, 'task-flow.json');
-    assert.equal((await stat(path.join(app.workspace, '.flowqa'))).mode & 0o777, 0o700);
+    if (process.platform !== 'win32') assert.equal((await stat(path.join(app.workspace, '.flowqa'))).mode & 0o777, 0o700);
     assert.equal(await readFile(path.join(app.workspace, '.flowqa', '.gitignore'), 'utf8'), '*\n');
 
     assert.equal(await statusWithHost(`${app.server.url}/api/state`, 'evil.test'), 403);
@@ -234,11 +234,18 @@ test('suite read, compile and save keep provenance inside regular flows and crea
     const outside = await mkdtemp(path.join(tmpdir(), 'flowqa-outside-'));
     try {
       await writeFile(path.join(outside, 'secret.md'), 'secret');
-      await symlink(path.join(outside, 'secret.md'), path.join(app.workspace, 'flows', 'linked.md'));
-      const linked: Suite = { ...suite, source: { file: 'flows/linked.md', sha256: '0'.repeat(64) } };
-      assert.equal((await post(app.server, app.token, '/api/compile', { suite: linked })).status, 404);
-      await symlink(path.join(outside, 'secret.md'), path.join(app.workspace, 'cases', 'linked.json'));
-      assert.equal((await fetch(`${app.server.url}/api/suite?file=linked.json`)).status, 404);
+      let canLinkFile = true;
+      try { await symlink(path.join(outside, 'secret.md'), path.join(app.workspace, 'flows', 'linked.md')); }
+      catch (error) {
+        if (process.platform === 'win32' && ['EPERM', 'EACCES'].includes((error as NodeJS.ErrnoException).code ?? '')) canLinkFile = false;
+        else throw error;
+      }
+      if (canLinkFile) {
+        const linked: Suite = { ...suite, source: { file: 'flows/linked.md', sha256: '0'.repeat(64) } };
+        assert.equal((await post(app.server, app.token, '/api/compile', { suite: linked })).status, 404);
+        await symlink(path.join(outside, 'secret.md'), path.join(app.workspace, 'cases', 'linked.json'));
+        assert.equal((await fetch(`${app.server.url}/api/suite?file=linked.json`)).status, 404);
+      }
     } finally { await rm(outside, { recursive: true, force: true }); }
   } finally { await app.close(); }
 });
@@ -723,7 +730,7 @@ test('run accepts one immutable snapshot, stop aborts it, and history/report com
     const outside = await mkdtemp(path.join(tmpdir(), 'flowqa-report-outside-'));
     try {
       const linkedRun = randomUUID();
-      await symlink(outside, path.join(app.workspace, '.flowqa', 'runs', linkedRun));
+      await symlink(outside, path.join(app.workspace, '.flowqa', 'runs', linkedRun), process.platform === 'win32' ? 'junction' : undefined);
       assert.equal((await fetch(`${app.server.url}/api/report?runId=${linkedRun}`)).status, 404);
       assert.equal((await state(app.server)).runs.length, 1);
     } finally { await rm(outside, { recursive: true, force: true }); }
@@ -790,9 +797,12 @@ test('run history paginates by recorded time even when archives are edited or co
     const linkedFile = randomUUID();
     await mkdir(path.join(root, linkedFile));
     await writeFile(path.join(outside, 'qa-report.json'), await readFile(path.join(root, records[0]!.id, 'qa-report.json')));
-    await symlink(path.join(outside, 'qa-report.json'), path.join(root, linkedFile, 'qa-report.json'));
+    try { await symlink(path.join(outside, 'qa-report.json'), path.join(root, linkedFile, 'qa-report.json')); }
+    catch (error) {
+      if (!(process.platform === 'win32' && ['EPERM', 'EACCES'].includes((error as NodeJS.ErrnoException).code ?? ''))) throw error;
+    }
     const linkedDirectory = randomUUID();
-    await symlink(outside, path.join(root, linkedDirectory));
+    await symlink(outside, path.join(root, linkedDirectory), process.platform === 'win32' ? 'junction' : undefined);
     await mkdir(path.join(root, 'not-a-run-id'));
     await writeFile(path.join(root, 'not-a-run-id', 'qa-report.json'), await readFile(path.join(root, records[0]!.id, 'qa-report.json')));
 
@@ -1345,7 +1355,7 @@ test('comparison API reads report JSON without Markdown and enforces locale, com
     const outside = await mkdtemp(path.join(tmpdir(), 'flowqa-comparison-outside-'));
     try {
       const linkedRun = randomUUID();
-      await symlink(outside, path.join(app.workspace, '.flowqa', 'runs', linkedRun));
+      await symlink(outside, path.join(app.workspace, '.flowqa', 'runs', linkedRun), process.platform === 'win32' ? 'junction' : undefined);
       assert.equal((await fetch(`${app.server.url}/api/comparison?baseline=${baseline}&current=${linkedRun}`)).status, 404);
     } finally { await rm(outside, { recursive: true, force: true }); }
   } finally { await app.close(); }
