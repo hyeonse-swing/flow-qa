@@ -56,6 +56,32 @@ jobs:
       - if: runner.os != 'Windows'
         run: npm run smoke:ui
       - run: npm run check:package
+      - name: Verify package exports, types, and pnpm strict consumer
+        if: runner.os == 'Linux' && matrix.node == '24.22.3'
+        run: |
+          set -euo pipefail
+          pack_dir="$RUNNER_TEMP/flowqa-compat-pack"
+          audit_dir="$RUNNER_TEMP/flowqa-compat-audit"
+          pnpm_consumer="$RUNNER_TEMP/flowqa-pnpm-consumer"
+          mkdir -p "$pack_dir" "$audit_dir" "$pnpm_consumer"
+          tgz="$(npm pack --ignore-scripts --pack-destination "$pack_dir" --silent | tail -n 1)"
+          tgz_path="$pack_dir/$tgz"
+
+          printf '{"private":true}\n' > "$audit_dir/package.json"
+          npm --prefix "$audit_dir" install --no-save --no-audit --no-fund publint @arethetypeswrong/cli pnpm@10
+          "$audit_dir/node_modules/.bin/publint" --strict "$tgz_path"
+          "$audit_dir/node_modules/.bin/attw" "$tgz_path"
+
+          cd "$pnpm_consumer"
+          printf '{"name":"flowqa-pnpm-consumer","private":true}\n' > package.json
+          printf 'node-linker=isolated\nhoist=false\nshamefully-hoist=false\n' > .npmrc
+          "$audit_dir/node_modules/.bin/pnpm" add --ignore-scripts --lockfile=false "$tgz_path"
+          expected_version="$(node -p "require('./node_modules/@ihyeon/flow-qa/package.json').version")"
+          actual_version="$("$audit_dir/node_modules/.bin/pnpm" exec flow-qa --version | tr -d '\r\n')"
+          test "$actual_version" = "$expected_version"
+          "$audit_dir/node_modules/.bin/pnpm" exec flow-qa --help | grep -q "Usage:"
+          node --input-type=module -e "import * as api from '@ihyeon/flow-qa'; if (typeof api.validateSuite !== 'function' || Object.keys(api).length < 43) process.exit(1);"
+          node --input-type=commonjs -e "const api = require('@ihyeon/flow-qa'); if (typeof api.validateSuite !== 'function' || Object.keys(api).length < 43) process.exit(1);"
       - if: runner.os != 'Windows'
         run: npm run smoke:package
       - name: Verify packed consumer on Windows
