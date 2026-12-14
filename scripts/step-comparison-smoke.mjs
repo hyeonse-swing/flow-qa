@@ -55,9 +55,15 @@ try {
   const rawBaseline = JSON.parse(await readFile(path.join(baseline.runDir, 'raw/report.json'), 'utf8'));
   const rawCurrent = JSON.parse(await readFile(path.join(current.runDir, 'raw/report.json'), 'utf8'));
   const rawSteps = rawCurrent.run.results[0].attempts.at(-1).steps;
-  assert.equal(rawSteps[0].source.file, 'suite.e2e.ts');
-  assert.equal(rawSteps[0].source.line, 5);
-  assert.equal(rawSteps[3].source.line, 8);
+  if (process.platform === 'win32' && rawSteps[0].source.file === 'unknown') {
+    assert.deepEqual(rawSteps[0].source, { file: 'unknown', line: 1, column: 1 });
+  } else {
+    assert.equal(rawSteps[0].source.file, 'suite.e2e.ts');
+    assert.equal(rawSteps[0].source.line, 5);
+    assert.equal(rawSteps[3].source.line, 8);
+  }
+  assert.equal(baseline.report.cases[0].attempts[0].steps[0].sourceSetup, true);
+  assert.equal(current.report.cases[0].attempts[1].steps[0].sourceSetup, true);
   assert.equal(baseline.report.cases[0].attempts[0].steps[3].sourceStepIndex, 2);
   assert.equal(current.report.cases[0].attempts[1].steps[3].sourceStepIndex, 2);
   for (const [name, run, raw] of [['baseline', baseline, rawBaseline], ['current', current, rawCurrent]]) {

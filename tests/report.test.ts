@@ -5,7 +5,8 @@ import path from 'node:path';
 import test from 'node:test';
 import { compileSuiteWithStepMap } from '../src/compiler.ts';
 import { failureReport, isSavedReport, normalizeReport1, parseArchivedReportEnvelope, renderMarkdown, renderSavedMarkdown, stoppedReport, type ReportContext } from '../src/report.ts';
-import type { Suite } from '../src/schema.ts';
+import { compareReports } from '../src/run-comparison.ts';
+import type { Suite, Target } from '../src/schema.ts';
 
 const suite: Suite = {
   schemaVersion: 'flow-qa/suite-1', id: 'checkout', title: 'Checkout',
@@ -112,6 +113,174 @@ test('normalization links only exact generated source lines and drops duplicate 
   assert.equal(unknown.cases[0]!.attempts[0]!.steps[1]!.sourceStepIndex, undefined);
   const invalidColumn = record([setup, engineStep('failed', source(locations.stepLines[0]![0]!, 'suite.e2e.ts', 0))]);
   assert.equal(invalidColumn.cases[0]!.attempts[0]!.steps[1]!.sourceStepIndex, undefined);
+});
+
+test('normalization handles Windows drive-letter test paths and e2e unknown-source fallback fail-closed', () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'flow-qa-win-report-'));
+  const repeatedSuite: Suite = {
+    schemaVersion: 'flow-qa/suite-1', id: 'checkout', title: 'Repeated assertions',
+    requirements: [{ id: 'R1', text: 'Status stays ready' }],
+    cases: [{ id: 'A', title: 'first', requirementIds: ['R1'], preconditions: [], questions: [], steps: [
+      { type: 'assertText', locator: { by: 'testId', value: 'status' }, expected: 'Ready', match: 'equals' },
+      { type: 'open', path: '/after' },
+      { type: 'assertText', locator: { by: 'testId', value: 'status' }, expected: 'Ready', match: 'equals' },
+      { type: 'assertVisible', locator: { by: 'testId', value: 'status' }, visible: true },
+    ] }],
+  };
+  const { stepMap } = compileSuiteWithStepMap(repeatedSuite);
+  const winTestFile = 'C:\\Users\\runner\\AppData\\Local\\Temp\\flowqa-run\\suite.e2e.ts';
+  const baseContext: ReportContext = {
+    ...context(root),
+    runId: '0192f3a0-0000-7000-8000-000000000010',
+    suite: repeatedSuite,
+    testFile: winTestFile,
+    stepMap,
+    blockedReasons: new Map(),
+  };
+
+  // 1. Windows drive-letter paths (backslash, forward slash, file:// URL) match exact testFile and reject other directories.
+  const loc = stepMap.cases.A!;
+  const driveReport = normalizeReport1(raw([result('A', 'passed', [{
+    ...attempt(0, 'passed'),
+    steps: [
+      { api: 'app.open', label: '/', status: 'passed', source: { file: winTestFile, line: loc.setupLines[0]!, column: 3 } },
+      { api: 'expect.toHaveText', label: 's', status: 'passed', source: { file: 'c:/users/runner/appdata/local/temp/flowqa-run/suite.e2e.ts', line: loc.stepLines[0]![0]!, column: 3 } },
+      { api: 'app.open', label: '/after', status: 'passed', source: { file: 'file:///C:/Users/runner/AppData/Local/Temp/flowqa-run/suite.e2e.ts', line: loc.stepLines[1]![0]!, column: 3 } },
+      { api: 'expect.toHaveText', label: 's', status: 'passed', source: { file: 'suite.e2e.ts', line: loc.stepLines[2]![0]!, column: 3 } },
+      { api: 'expect.toBeVisible', label: 's', status: 'passed', source: { file: 'C:\\Users\\other\\suite.e2e.ts', line: loc.stepLines[3]![0]!, column: 3 } },
+    ],
+  }])], 'passed'), baseContext);
+  assert.equal(driveReport.cases[0]!.attempts[0]!.steps[0]!.sourceSetup, true);
+  assert.equal(driveReport.cases[0]!.attempts[0]!.steps[1]!.sourceStepIndex, 0);
+  assert.equal(driveReport.cases[0]!.attempts[0]!.steps[2]!.sourceStepIndex, 1);
+  assert.equal(driveReport.cases[0]!.attempts[0]!.steps[3]!.sourceStepIndex, 2);
+  assert.equal(driveReport.cases[0]!.attempts[0]!.steps[4]!.sourceStepIndex, undefined);
+
+  // 2. Under e2e@0.22.0 on Windows, every step carries { file: 'unknown', line: 1, column: 1 }.
+  // Strict ordered expected-API prefix linking enables full per-step evidence and run comparison.
+  const unknownSource = { file: 'unknown', line: 1, column: 1 };
+  const baseline = normalizeReport1(raw([result('A', 'passed', [{
+    ...attempt(0, 'passed'),
+    steps: [
+      { api: 'app.open', label: '/', status: 'passed', source: unknownSource },
+      { api: 'expect.toHaveText', label: 'status', status: 'passed', source: unknownSource },
+      { api: 'app.open', label: '/after', status: 'passed', source: unknownSource },
+      { api: 'expect.toHaveText', label: 'status', status: 'passed', source: unknownSource },
+      { api: 'expect.toBeVisible', label: 'status', status: 'passed', source: unknownSource },
+    ],
+  }])], 'passed'), baseContext);
+  const current = normalizeReport1(raw([result('A', 'failed', [
+    {
+      ...attempt(0, 'failed'),
+      steps: [
+        { api: 'app.open', label: '/', status: 'passed', source: unknownSource },
+        { api: 'expect.toHaveText', label: 'status', status: 'passed', source: unknownSource },
+        { api: 'app.open', label: '/after', status: 'passed', source: unknownSource },
+        { api: 'expect.toHaveText', label: 'status', status: 'failed', source: unknownSource },
+      ],
+    },
+    {
+      ...attempt(1, 'failed'),
+      steps: [
+        { api: 'app.open', label: '/', status: 'passed', source: unknownSource },
+        { api: 'expect.toHaveText', label: 'status', status: 'passed', source: unknownSource },
+        { api: 'app.open', label: '/after', status: 'passed', source: unknownSource },
+        { api: 'expect.toHaveText', label: 'status', status: 'failed', source: unknownSource },
+      ],
+    },
+  ])], 'failed'), { ...baseContext, runId: '0192f3a0-0000-7000-8000-000000000011' });
+
+  assert.equal(isSavedReport(baseline), true);
+  assert.equal(isSavedReport(current), true);
+  assert.equal(baseline.cases[0]!.attempts[0]!.steps[0]!.sourceSetup, true);
+  assert.deepEqual(baseline.cases[0]!.attempts[0]!.steps.slice(1).map((step) => step.sourceStepIndex), [0, 1, 2, 3]);
+  assert.equal(current.cases[0]!.attempts[1]!.steps[0]!.sourceSetup, true);
+  assert.deepEqual(current.cases[0]!.attempts[1]!.steps.slice(1).map((step) => step.sourceStepIndex), [0, 1, 2]);
+
+  const comparison = compareReports(baseline, current);
+  const details = comparison.cases[0]!.stepComparison;
+  assert.equal(details.availability, 'compared');
+  assert.equal(details.baselineSetupSteps, 1);
+  assert.equal(details.currentSetupSteps, 1);
+  assert.equal(details.lastCommonPassedStepIndex, 1);
+  assert.equal(details.firstDifferenceStepIndex, 2);
+  assert.deepEqual(details.steps?.map((step) => [step.index, step.baseline, step.current]), [
+    [0, 'passed', 'passed'], [1, 'passed', 'passed'], [2, 'passed', 'failed'], [3, 'passed', 'not-run'],
+  ]);
+
+  // 3. Implicit setup failure links sourceSetup so comparison reports setup-failed.
+  const setupFailed = normalizeReport1(raw([result('A', 'failed', [{
+    ...attempt(0, 'failed'),
+    steps: [{ api: 'app.open', label: '/', status: 'failed', source: unknownSource }],
+  }])], 'failed'), { ...baseContext, runId: '0192f3a0-0000-7000-8000-000000000012' });
+  assert.equal(setupFailed.cases[0]!.attempts[0]!.steps[0]!.sourceSetup, true);
+  assert.equal(compareReports(baseline, setupFailed).cases[0]!.stepComparison.reason, 'setup-failed');
+
+  // 4. Fail-closed: API mismatch, non-passed intermediate step, truncated passed attempt, or mixed sources never guess.
+  const wrongApi = normalizeReport1(raw([result('A', 'failed', [{
+    ...attempt(0, 'failed'),
+    steps: [
+      { api: 'app.open', label: '/', status: 'passed', source: unknownSource },
+      { api: 'locator.tap', label: 'wrong', status: 'failed', source: unknownSource },
+    ],
+  }])], 'failed'), baseContext);
+  assert.deepEqual(wrongApi.cases[0]!.attempts[0]!.steps.map((step) => [step.sourceSetup, step.sourceStepIndex]), [
+    [undefined, undefined], [undefined, undefined],
+  ]);
+
+  const nonPassedPrefix = normalizeReport1(raw([result('A', 'failed', [{
+    ...attempt(0, 'failed'),
+    steps: [
+      { api: 'app.open', label: '/', status: 'failed', source: unknownSource },
+      { api: 'expect.toHaveText', label: 'status', status: 'failed', source: unknownSource },
+    ],
+  }])], 'failed'), baseContext);
+  assert.deepEqual(nonPassedPrefix.cases[0]!.attempts[0]!.steps.map((step) => [step.sourceSetup, step.sourceStepIndex]), [
+    [undefined, undefined], [undefined, undefined],
+  ]);
+
+  const truncatedPass = normalizeReport1(raw([result('A', 'passed', [{
+    ...attempt(0, 'passed'),
+    steps: [
+      { api: 'app.open', label: '/', status: 'passed', source: unknownSource },
+      { api: 'expect.toHaveText', label: 'status', status: 'passed', source: unknownSource },
+    ],
+  }])], 'passed'), baseContext);
+  assert.deepEqual(truncatedPass.cases[0]!.attempts[0]!.steps.map((step) => [step.sourceSetup, step.sourceStepIndex]), [
+    [undefined, undefined], [undefined, undefined],
+  ]);
+
+  const mixedSources = normalizeReport1(raw([result('A', 'failed', [{
+    ...attempt(0, 'failed'),
+    steps: [
+      { api: 'app.open', label: '/', status: 'passed', source: { file: 'suite.e2e.ts', line: loc.setupLines[0]!, column: 3 } },
+      { api: 'expect.toHaveText', label: 'status', status: 'failed', source: unknownSource },
+    ],
+  }])], 'failed'), baseContext);
+  assert.equal(mixedSources.cases[0]!.attempts[0]!.steps[0]!.sourceSetup, true);
+  assert.equal(mixedSources.cases[0]!.attempts[0]!.steps[1]!.sourceStepIndex, undefined);
+
+  // 5. Multi-call authored step (Android Settings launchApp) drops duplicate sourceStepIndex identically to source-line mode.
+  const settingsSuite: Suite = {
+    schemaVersion: 'flow-qa/suite-1', platform: 'mobile', id: 'checkout', title: 'Settings',
+    requirements: [{ id: 'R1', text: 'Open settings' }],
+    cases: [{ id: 'A', title: 'first', requirementIds: ['R1'], preconditions: [], questions: [], steps: [
+      { type: 'launchApp' },
+      { type: 'assertVisible', locator: { by: 'text', value: 'Network' }, visible: true },
+    ] }],
+  };
+  const settingsTarget: Target = { kind: 'mobile', platform: 'android', bundleId: 'com.android.settings', device: 'emulator-5580', description: '' };
+  const settingsMap = compileSuiteWithStepMap(settingsSuite, settingsTarget).stepMap;
+  const settingsReport = normalizeReport1(raw([result('A', 'passed', [{
+    ...attempt(0, 'passed'),
+    steps: [
+      { api: 'device.home', label: '', status: 'passed', source: unknownSource },
+      { api: 'device.openApp', label: 'com.android.settings', status: 'passed', source: unknownSource },
+      { api: 'device.foregroundApp', label: '', status: 'passed', source: unknownSource },
+      { api: 'expect.toBeVisible', label: 'Network', status: 'passed', source: unknownSource },
+    ],
+  }])], 'passed'), { ...baseContext, suite: settingsSuite, stepMap: settingsMap });
+  assert.deepEqual(settingsReport.cases[0]!.attempts[0]!.steps.map((step) => step.sourceStepIndex), [undefined, undefined, undefined, 1]);
 });
 
 test('retains failed and flaky attempts, blocked questions, usage, and only safe local evidence links', () => {

@@ -28,6 +28,22 @@ function stepCode(step: Step, launchApp: string): string {
   }
 }
 
+function stepApis(step: Step, settings: boolean): string[] {
+  switch (step.type) {
+    case 'open': return ['app.open'];
+    case 'launchApp': return settings ? ['device.home', 'device.openApp', 'device.foregroundApp'] : ['app.open'];
+    case 'back': return ['app.back'];
+    case 'swipe': return ['screen.swipe'];
+    case 'act': return ['agent.act'];
+    case 'click': return ['locator.tap'];
+    case 'fill': return ['locator.fill'];
+    case 'assertVisible': return [step.visible ? 'expect.toBeVisible' : 'expect.not.toBeVisible'];
+    case 'assertText': return [step.match === 'contains' ? 'expect.toContainText' : 'expect.toHaveText'];
+    case 'assertUrl': return ['expect.toHaveURL'];
+    case 'assertAgent': return ['agent.assert'];
+  }
+}
+
 export function expectedChecks(testCase: Case): string[] {
   return testCase.steps.flatMap((step) => {
     switch (step.type) {
@@ -46,10 +62,15 @@ export function needsAgent(suite: Suite): boolean {
 
 export interface CompiledStepMap {
   schemaVersion: 'flow-qa/step-map-1';
-  cases: Record<string, { setupLines: number[]; stepLines: number[][] }>;
+  cases: Record<string, {
+    setupLines: number[];
+    stepLines: number[][];
+    setupApis?: string[];
+    stepApis?: string[][];
+  }>;
 }
 
-/** Generated source lines are the only bridge from engine calls to authored steps. */
+/** Generated source lines and expected engine APIs bridge engine calls to authored steps. */
 export function compileSuiteWithStepMap(suite: Suite, target?: Target): { source: string; stepMap: CompiledStepMap } {
   const parsed = suiteSchema.parse(suite);
   const mobile = parsed.platform === 'mobile';
@@ -60,6 +81,7 @@ export function compileSuiteWithStepMap(suite: Suite, target?: Target): { source
   const launchApp = settings
     ? 'await device.home();\n  await device.openApp("com.android.settings");\n  if ((await device.foregroundApp()).bundleId !== "com.android.settings") throw new Error("Android Settings did not reach the foreground.");'
     : 'await app.open();';
+  const launchApis = settings ? ['device.home', 'device.openApp', 'device.foregroundApp'] : ['app.open'];
   const lines: string[] = [];
   const cases = Object.create(null) as CompiledStepMap['cases'];
   let nextLine = 1;
@@ -75,7 +97,12 @@ export function compileSuiteWithStepMap(suite: Suite, target?: Target): { source
   append('');
   for (const testCase of parsed.cases) {
     const title = literal(`[${testCase.id}] ${testCase.title}`);
-    const locations = { setupLines: [] as number[], stepLines: [] as number[][] };
+    const locations = {
+      setupLines: [] as number[],
+      stepLines: [] as number[][],
+      setupApis: [] as string[],
+      stepApis: [] as string[][],
+    };
     cases[testCase.id] = locations;
     if (testCase.questions.length) {
       append(`test.skip(${title}, async () => {});`);
@@ -88,9 +115,18 @@ export function compileSuiteWithStepMap(suite: Suite, target?: Target): { source
     if (testCase.steps.some((step) => step.type === 'act' || step.type === 'assertAgent')) fixtures.push('agent');
     append(`test(${title}, async ({ ${fixtures.join(', ')} }) => {`);
     if (mobile) {
-      if (testCase.steps[0]?.type !== 'launchApp') locations.setupLines.push(...append(`  ${launchApp}`));
-    } else if (testCase.steps[0]?.type !== 'open') locations.setupLines.push(...append("  await app.open('/');"));
-    for (const step of testCase.steps) locations.stepLines.push(append(`  ${stepCode(step, launchApp)}`));
+      if (testCase.steps[0]?.type !== 'launchApp') {
+        locations.setupLines.push(...append(`  ${launchApp}`));
+        locations.setupApis.push(...launchApis);
+      }
+    } else if (testCase.steps[0]?.type !== 'open') {
+      locations.setupLines.push(...append("  await app.open('/');"));
+      locations.setupApis.push('app.open');
+    }
+    for (const step of testCase.steps) {
+      locations.stepLines.push(append(`  ${stepCode(step, launchApp)}`));
+      locations.stepApis.push(stepApis(step, settings));
+    }
     append('});');
   }
   return { source: `${lines.join('\n')}\n`, stepMap: { schemaVersion: 'flow-qa/step-map-1', cases } };
