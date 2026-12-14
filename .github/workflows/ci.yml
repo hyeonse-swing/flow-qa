@@ -49,10 +49,7 @@ jobs:
         if: runner.os != 'Linux'
         run: npm run qa -- browser install
       - run: npm run demo:smoke
-      # Upstream e2e@0.22.0's internal/source.js FRAME_PATTERN omits Windows drive letters,
-      # so per-step source-line comparison is only available on Linux/macOS.
-      - if: runner.os != 'Windows'
-        run: npm run smoke:steps
+      - run: npm run smoke:steps
       - if: runner.os != 'Windows'
         run: npm run smoke:ui
       - run: npm run check:package

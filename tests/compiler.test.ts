@@ -65,12 +65,40 @@ test('step map keeps repeated assertions, implicit setup, and special case IDs d
   assert.ok(Object.hasOwn(stepMap.cases, 'constructor'));
   assert.equal(locations?.setupLines.length, 1);
   assert.equal(locations?.stepLines.length, 3);
+  assert.deepEqual(locations?.setupApis, ['app.open']);
+  assert.deepEqual(locations?.stepApis, [['expect.toHaveText'], ['locator.tap'], ['expect.toHaveText']]);
   const generatedLines = source.split('\n');
   assert.match(generatedLines[locations!.setupLines[0]! - 1]!, /app\.open/);
   assert.match(generatedLines[locations!.stepLines[0]![0]! - 1]!, /toHaveText/);
   assert.match(generatedLines[locations!.stepLines[2]![0]! - 1]!, /toHaveText/);
   assert.notEqual(locations!.stepLines[0]![0], locations!.stepLines[2]![0]);
   assert.deepEqual(JSON.parse(JSON.stringify(stepMap)).cases.constructor, locations);
+});
+
+test('step map records exact expected engine APIs for web, mobile, and Android Settings', () => {
+  const webMap = compileSuiteWithStepMap(suite).stepMap.cases['CASE-1']!;
+  assert.deepEqual(webMap.setupApis, ['app.open']);
+  assert.deepEqual(webMap.stepApis, [
+    ['locator.fill'], ['locator.tap'], ['expect.toContainText'], ['expect.not.toBeVisible'], ['expect.toHaveURL'],
+  ]);
+  const explicitOpen: Suite = { ...suite, cases: [{ ...suite.cases[0]!, steps: [
+    { type: 'open', path: '/go' }, { type: 'assertVisible', locator: { by: 'text', value: 'Ok' }, visible: true },
+    { type: 'act', instruction: 'Continue' }, { type: 'assertAgent', instruction: 'Done' },
+  ] }] };
+  const explicitMap = compileSuiteWithStepMap(explicitOpen).stepMap.cases['CASE-1']!;
+  assert.deepEqual(explicitMap.setupApis, []);
+  assert.deepEqual(explicitMap.stepApis, [['app.open'], ['expect.toBeVisible'], ['agent.act'], ['agent.assert']]);
+
+  const mobileSuite: Suite = { ...suite, platform: 'mobile', cases: [{ ...suite.cases[0]!, steps: [
+    { type: 'swipe', direction: 'up' }, { type: 'back' },
+    { type: 'assertVisible', locator: { by: 'text', value: 'Home' }, visible: true },
+  ] }] };
+  const settings: Target = { kind: 'mobile', platform: 'android', bundleId: 'com.android.settings', device: 'emulator-5580', description: '' };
+  const mobileMap = compileSuiteWithStepMap(mobileSuite).stepMap.cases['CASE-1']!;
+  assert.deepEqual(mobileMap.setupApis, ['app.open']);
+  assert.deepEqual(mobileMap.stepApis, [['screen.swipe'], ['app.back'], ['expect.toBeVisible']]);
+  const settingsMap = compileSuiteWithStepMap(mobileSuite, settings).stepMap.cases['CASE-1']!;
+  assert.deepEqual(settingsMap.setupApis, ['device.home', 'device.openApp', 'device.foregroundApp']);
 });
 
 test('descriptive preconditions run when steps establish them; questions block', () => {

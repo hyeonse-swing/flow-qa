@@ -248,14 +248,79 @@ function localArtifactPath(rawPath: unknown, rawDir: string): string | undefined
   return `raw/artifacts/${parts.join('/')}`;
 }
 
-function normalizeAttempt(value: unknown, rawDir: string, location?: CompiledStepMap['cases'][string], sourceFile?: string): QAAttempt {
+function baseFileName(filePath: string): string {
+  return path.posix.basename(filePath.replace(/\\/g, '/'));
+}
+
+function normalizePathForCompare(filePath: string): string {
+  let normalized = filePath.trim();
+  if (normalized.startsWith('file://')) {
+    try {
+      const url = new URL(normalized);
+      normalized = decodeURIComponent(url.pathname);
+      if (/^\/[A-Za-z]:\//.test(normalized)) normalized = normalized.slice(1);
+    } catch {
+      return '';
+    }
+  }
+  normalized = normalized.replace(/\\/g, '/');
+  return /^[A-Za-z]:\//.test(normalized) ? normalized.toLowerCase() : normalized;
+}
+
+function matchesSourceFile(rawFile: unknown, sourceFile?: string, testFile?: string): boolean {
+  if (typeof rawFile !== 'string' || !rawFile) return false;
+  if (sourceFile !== undefined && rawFile === sourceFile) return true;
+  if (testFile === undefined) return false;
+  const normalizedRaw = normalizePathForCompare(rawFile);
+  const normalizedTest = normalizePathForCompare(testFile);
+  return normalizedRaw !== '' && normalizedRaw === normalizedTest;
+}
+
+function isUnknownStepSource(source: Record<string, unknown> | undefined): boolean {
+  return source !== undefined && source.file === 'unknown' && source.line === 1 && source.column === 1;
+}
+
+function linkOrderedExpectedSteps(
+  steps: QAAttempt['steps'],
+  attemptStatus: QAAttemptStatus,
+  location: CompiledStepMap['cases'][string],
+): void {
+  if (!location.setupApis || !location.stepApis || steps.length === 0) return;
+  const expected: Array<{ api: string; sourceSetup?: true; sourceStepIndex?: number }> = [
+    ...location.setupApis.map((api) => ({ api, sourceSetup: true as const })),
+    ...location.stepApis.flatMap((apis, index) => apis.map((api) => ({ api, sourceStepIndex: index }))),
+  ];
+  if (expected.length === 0 || steps.length > expected.length) return;
+  for (let index = 0; index < steps.length; index++) {
+    if (steps[index]!.api !== expected[index]!.api) return;
+    if (index < steps.length - 1 && steps[index]!.status !== 'passed') return;
+  }
+  const last = steps.at(-1)!;
+  if (attemptStatus === 'passed') {
+    if (steps.length !== expected.length || last.status !== 'passed') return;
+  } else if (steps.length < expected.length && last.status === 'passed') {
+    return;
+  }
+  for (let index = 0; index < steps.length; index++) {
+    const target = expected[index]!;
+    if (target.sourceSetup) steps[index]!.sourceSetup = true;
+    else if (target.sourceStepIndex !== undefined) steps[index]!.sourceStepIndex = target.sourceStepIndex;
+  }
+}
+
+function normalizeAttempt(value: unknown, rawDir: string, location?: CompiledStepMap['cases'][string], sourceFile?: string, testFile?: string): QAAttempt {
   const item = object(value, 'attempt');
-  const steps = array(item.steps, 'attempt.steps').map((value) => {
+  const attemptStatus = oneOf(item.status, attemptStatuses, 'attempt.status');
+  const rawSteps = array(item.steps, 'attempt.steps');
+  let allUnknownSource = rawSteps.length > 0;
+  const steps: QAAttempt['steps'] = rawSteps.map((value) => {
     const step = object(value, 'step');
     const model = step.model === undefined ? undefined : object(step.model, 'step.model');
     const source = step.source && typeof step.source === 'object' && !Array.isArray(step.source)
       ? step.source as Record<string, unknown> : undefined;
-    const line = source && source.file === sourceFile && Number.isSafeInteger(source.line) && Number.isSafeInteger(source.column)
+    if (!isUnknownStepSource(source)) allUnknownSource = false;
+    const line = source && matchesSourceFile(source.file, sourceFile, testFile)
+      && Number.isSafeInteger(source.line) && Number.isSafeInteger(source.column)
       && (source.column as number) > 0 ? source.line as number : undefined;
     const stepIndex = line === undefined ? -1 : location?.stepLines.findIndex((lines) => lines.includes(line)) ?? -1;
     const sourceSetup = line !== undefined && location?.setupLines.includes(line);
@@ -275,6 +340,11 @@ function normalizeAttempt(value: unknown, rawDir: string, location?: CompiledSte
       } }),
     };
   });
+  // Under e2e@0.22.0 on Windows, upstream stack-frame parsing drops drive-letter
+  // paths and emits { file: 'unknown', line: 1, column: 1 } for every step.
+  // Because Flow QA compiles strictly sequential straight-line calls, fall back
+  // fail-closed to exact expected-API prefix linking when all step sources are unknown.
+  if (allUnknownSource && location) linkOrderedExpectedSteps(steps, attemptStatus, location);
   const seen = new Set<number>();
   const repeated = new Set<number>();
   for (const step of steps) {
@@ -295,7 +365,7 @@ function normalizeAttempt(value: unknown, rawDir: string, location?: CompiledSte
   });
   return {
     index: integer(item.index, 'attempt.index'),
-    status: oneOf(item.status, attemptStatuses, 'attempt.status'),
+    status: attemptStatus,
     startedAt: string(item.startedAt, 'attempt.startedAt'),
     durationMs: number(item.durationMs, 'attempt.durationMs'),
     ...(item.error === undefined ? {} : { error: rawError(item.error) }),
@@ -326,7 +396,7 @@ export function normalizeReport1(raw: unknown, context: ReportContext): QAReport
   object(run.summary, 'run.summary');
   const rawResults = array(run.results, 'run.results');
   const rawErrors = array(run.errors, 'run.errors').map(rawError);
-  const sourceName = path.basename(context.testFile);
+  const sourceName = baseFileName(context.testFile);
   const selectedCases = scopedCases(context);
   const knownTitles = new Map(selectedCases.map((testCase) => [`[${testCase.id}] ${testCase.title}`, testCase.id]));
   const mapped = new Map<string, { status: (typeof resultStatuses)[number]; attempts: QAAttempt[]; reason?: string }>();
@@ -342,7 +412,7 @@ export function normalizeReport1(raw: unknown, context: ReportContext): QAReport
     if (mapped.has(id)) throw new Error(`Duplicate test result in the raw report: ${id}`);
     const status = oneOf(result.status, resultStatuses, 'result.status');
     const attempts = array(result.attempts, 'result.attempts').map((attempt) =>
-      normalizeAttempt(attempt, context.rawDir, context.stepMap?.cases[id], sourceName));
+      normalizeAttempt(attempt, context.rawDir, context.stepMap?.cases[id], sourceName, context.testFile));
     if (status !== 'skipped' && attempts.length === 0) throw new Error(`Test result has no attempts: ${id}`);
     const finalAttemptStatus = attempts.at(-1)?.status;
     if (status === 'passed' && (attempts.length !== 1 || attempts[0]?.index !== 0 || finalAttemptStatus !== 'passed')) {
