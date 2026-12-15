@@ -12,8 +12,18 @@ if (target.kind !== 'mobile') throw new Error('Expected mobile test target.');
 test('readiness and the native engine use the same agent-device daemon version', () => {
   const flow = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
   const mobile = JSON.parse(readFileSync(new URL('../node_modules/@e2e-dev/mobile/package.json', import.meta.url), 'utf8'));
-  assert.equal(flow.dependencies['@e2e-dev/mobile'], mobile.version);
-  assert.equal(flow.dependencies['agent-device'], mobile.dependencies['agent-device']);
+  assert.equal(flow.dependencies['@e2e-dev/mobile'], undefined);
+  assert.equal(flow.dependencies['agent-device'], undefined);
+  assert.equal(flow.dependencies['ai'], undefined);
+  assert.equal(flow.dependencies['@ai-sdk/openai-compatible'], undefined);
+  assert.equal(flow.peerDependencies['@e2e-dev/mobile'], mobile.version);
+  assert.equal(flow.peerDependencies['agent-device'], mobile.dependencies['agent-device']);
+  assert.equal(flow.peerDependenciesMeta['@e2e-dev/mobile']?.optional, true);
+  assert.equal(flow.peerDependenciesMeta['agent-device']?.optional, true);
+  assert.equal(flow.peerDependenciesMeta['ai']?.optional, true);
+  assert.equal(flow.peerDependenciesMeta['@ai-sdk/openai-compatible']?.optional, true);
+  assert.equal(flow.devDependencies['@e2e-dev/mobile'], mobile.version);
+  assert.equal(flow.devDependencies['agent-device'], mobile.dependencies['agent-device']);
 });
 
 test('Android app preflight classifies adb package responses across platforms', async () => {

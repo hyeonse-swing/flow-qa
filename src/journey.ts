@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { z } from 'zod';
 import { ownedDirectory, runSuite, type RunSuiteResult } from './engine.ts';
-import { localized, type Locale } from './i18n.ts';
+import { localized, localizeProductMessage, type Locale } from './i18n.ts';
 import { maxJourneyClips, maxJourneyVideoBytes, readJourneyMedia, type JourneyClip } from './journey-media.ts';
 import type { QAAttempt, QAStatus } from './report.ts';
 import { idSchema, stepSchema, suiteSchema, type Config, type Step } from './schema.ts';
@@ -104,7 +104,7 @@ function markdown(report: JourneyReport, journey: Journey, locale: Locale): stri
     '- ' + label('Result', '결과') + ': ' + report.status, ''];
   for (const [index, phase] of report.phases.entries()) {
     lines.push('## ' + (index + 1) + '. ' + plain(phase.title) + ' · ' + phase.target + ' — ' + phase.status, '');
-    if (phase.error) lines.push('- ' + label('Error', '오류') + ': ' + plain(phase.error));
+    if (phase.error) lines.push('- ' + label('Error', '오류') + ': ' + plain(localizeProductMessage(phase.error, locale)));
     for (const step of phase.steps) {
       lines.push('- ' + label('Step', '단계') + ' ' + step.number + ' · ' + step.type + ' — ' + step.status
         + (step.error ? ' · ' + plain(step.error) : ''));

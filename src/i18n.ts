@@ -131,8 +131,8 @@ const koreanMessages: Record<string, string> = {
   'flowqa.config.json is missing. Run flow-qa init first.': 'flowqa.config.json이 없습니다. 먼저 flow-qa init을 실행하세요.',
   'Cannot read the source flow for these cases. Restore the file or regenerate the cases from the specification.': '케이스의 원본 플로우 파일을 읽을 수 없습니다. 원본을 복원하거나 명세에서 케이스를 다시 생성하세요.',
   'STALE_SUITE: The flow changed. Regenerate the cases from the current specification.': 'STALE_SUITE: 플로우가 변경되었습니다. 현재 명세로 케이스를 다시 생성하세요.',
-  'Mobile runtime packages (@e2e-dev/mobile, agent-device) are not installed. Reinstall @ihyeon/flow-qa to run mobile tests.': '모바일 실행 패키지(@e2e-dev/mobile, agent-device)가 설치되어 있지 않습니다. 모바일 테스트를 실행하려면 @ihyeon/flow-qa를 다시 설치하세요.',
-  'AI agent runtime packages (ai, @ai-sdk/openai-compatible) are not installed. Reinstall @ihyeon/flow-qa to run act/assertAgent steps.': 'AI 에이전트 실행 패키지(ai, @ai-sdk/openai-compatible)가 설치되어 있지 않습니다. act/assertAgent 단계를 실행하려면 @ihyeon/flow-qa를 다시 설치하세요.',
+  'Mobile runtime packages (@e2e-dev/mobile, agent-device) are optional and not installed. Install them with: npm install @e2e-dev/mobile@0.12.5 agent-device@0.21.35': '모바일 실행 패키지(@e2e-dev/mobile, agent-device)는 선택 설치 항목이며 현재 설치되어 있지 않습니다. 다음 명령으로 설치하세요: npm install @e2e-dev/mobile@0.12.5 agent-device@0.21.35',
+  'AI agent runtime packages (ai, @ai-sdk/openai-compatible) are optional and not installed. Install them with: npm install ai @ai-sdk/openai-compatible': 'AI 에이전트 실행 패키지(ai, @ai-sdk/openai-compatible)는 선택 설치 항목이며 현재 설치되어 있지 않습니다. 다음 명령으로 설치하세요: npm install ai @ai-sdk/openai-compatible',
 };
 
 export function localizeProductMessage(message: string, locale: Locale): string {

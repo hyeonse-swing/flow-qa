@@ -13,6 +13,8 @@ npm install -g @ihyeon/flow-qa
 flow-qa init ./my-qa
 # Write your mobile flow in my-qa/flows/my-flow.md first.
 flow-qa plan flows/my-flow.md --platform mobile --prompt-only --workspace ./my-qa
+# When ready to execute on iOS/Android, install the optional mobile runtime peers:
+npm install -g @e2e-dev/mobile@0.12.5 agent-device@0.21.35
 ```
 
 Use your chosen AI tool to produce JSON from the prompt, then review and save it under `my-qa/cases/`. Alternatively, configure a planner and omit `--prompt-only`. Neither option needs the target app's source code. Product behavior and accessible element names must still be supplied; unknown expectations remain questions.

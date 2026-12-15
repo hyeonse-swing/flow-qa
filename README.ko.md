@@ -23,6 +23,8 @@ flow-qa browser install
 flow-qa ui --demo
 ```
 
+기본 설치에는 웹 실행기와 로컬 UI에 필요한 핵심 의존성만 포함됩니다. 네이티브 모바일 실행(`npm install @e2e-dev/mobile@0.12.5 agent-device@0.21.35`)이나 AI 에이전트 `act`/`assertAgent` 단계 실행(`npm install ai @ai-sdk/openai-compatible`)이 필요할 때만 선택 피어 패키지를 추가로 설치하면 됩니다(전역 CLI 설치 시 `-g` 옵션으로 함께 설치).
+
 출력된 로컬 UI 주소에서 **케이스 보관함 → 예제 불러오기 → 검토 → 실행** 순서로 진행합니다. 데모 앱과 별도 작업 공간이 함께 시작되며 API 키가 필요하지 않습니다. 결과는 현재 디렉터리의 `.flowqa/ui-demo-en/`에 저장됩니다. 기존 한국어 데모 데이터는 별도로 유지되며, 언어 전환은 예제·사용자 문장을 자동 번역하지 않습니다. 문제가 있으면 `flow-qa browser install --with-deps`로 Chromium의 시스템 의존성을 설치할 수 있습니다. 자세한 화면 동작은 [UI 안내](https://github.com/hyeonse-swing/flow-qa/blob/main/docs/ui.md)에 있습니다.
 
 Flow QA를 설치하기 전에 Node 자체도 최신 보안 패치로 유지하는 것이 좋아요. npm 패키지 업데이트만으로 실행 중인 Node가 패치되지는 않습니다. 권장 보안 패치는 [2026년 11월 11일 Node 보안 릴리스](https://nodejs.org/en/blog/vulnerability/november-2026-security-releases/)를 기준으로 하며 Node 23·25는 지원하지 않습니다. nvm을 쓴다면 `nvm install 24.22.3`, `nvm use 24.22.3`을 실행하고 이미 실행 중인 Flow QA를 재시작하세요.
@@ -62,7 +64,7 @@ flow-qa model planner --url http://localhost:11434/v1 --model your-model-id --wo
 flow-qa plan flows/my-flow.md --workspace my-qa
 ```
 
-인증이 필요하면 모델 설정에 `--key-env FLOW_QA_API_KEY`를 추가하고 실행 환경에 그 값을 제공하세요. 설정 파일에는 환경 변수 이름만 저장합니다. 플로우 문서는 지정한 설계 모델 서버로 전송됩니다. 브라우저의 자연어 조작 `act` 또는 모델 판정 `assertAgent`를 쓰려면 도구 호출·이미지 입력을 지원하는 **별도** `agent` 모델 설정이 필요합니다. 고정된 클릭·입력·검증 단계는 모델 없이 실행됩니다.
+인증이 필요하면 모델 설정에 `--key-env FLOW_QA_API_KEY`를 추가하고 실행 환경에 그 값을 제공하세요. 설정 파일에는 환경 변수 이름만 저장합니다. 플로우 문서는 지정한 설계 모델 서버로 전송됩니다. 브라우저의 자연어 조작 `act` 또는 모델 판정 `assertAgent`를 쓰려면 도구 호출·이미지 입력을 지원하는 **별도** `agent` 모델 설정과 선택 AI 런타임 패키지(`npm install ai @ai-sdk/openai-compatible`)가 필요합니다. 고정된 클릭·입력·검증 단계와 OpenAI 호환 `plan` 호출은 선택 AI 패키지 없이 실행됩니다.
 
 `flow-qa doctor --workspace my-qa`로 로컬 의존성과 모델 인증용 환경 변수의 설정 여부를 확인할 수 있습니다. 키 값은 출력하지 않고 모델 서버도 호출하지 않습니다. 환경 변수가 있어도 실제 인증 성공을 확인한 것은 아닙니다.
 
@@ -105,6 +107,8 @@ CLI에서는 `flow-qa reruns .flowqa/runs/<원본-실행-ID> --workspace my-qa -
 ## 모바일 대상
 
 `0.2.0`부터 사용자가 직접 설정하는 iOS·Android 대상을 지원합니다. 시나리오 화면에서 **모바일**을 선택하면 앱을 정하기 전에도 케이스를 준비할 수 있습니다. 이후 **연결 설정**에서 플랫폼·설치된 앱의 번들/패키지 ID·기기를 등록하고 실행할 때 선택합니다. 설정 저장은 앱 설치나 테스트 실행을 시작하지 않습니다.
+
+모바일 케이스 설계·검증·생성·대상 등록은 기본 설치만으로 동작합니다. 실제 모바일 실행 전에는 선택 모바일 피어 패키지를 설치하세요(`npm install @e2e-dev/mobile@0.12.5 agent-device@0.21.35`, 전역 CLI 설치 시 `-g` 사용).
 
 CLI에서는 `plan flow.md --platform mobile --prompt-only`로 준비하고, `connect my-ios --platform ios --bundle-id com.example.app --device "QA iPhone"`으로 연결합니다. 예시의 앱과 기기 이름은 본인 환경으로 바꾸세요. 기존 웹 대상과 케이스도 유지됩니다. 준비 환경과 모바일 단계·검증 범위는 [모바일 가이드](docs/mobile.md)를 참고하세요.
 
