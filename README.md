@@ -23,6 +23,8 @@ flow-qa browser install
 flow-qa ui --demo
 ```
 
+The default install includes only the web runner and local UI. Optional add-on peer packages are installed only when you need native mobile runs (`npm install @e2e-dev/mobile@0.12.5 agent-device@0.21.35`) or AI agent `act`/`assertAgent` steps (`npm install ai @ai-sdk/openai-compatible`). For global CLI installs, pass `-g` with the same package names.
+
 Open the printed local UI address, then follow **Case library → Load → Review → Run QA**. The command starts a separate local demo app and workspace; no API key is needed. Results are saved under `.flowqa/ui-demo-en/` in the current directory. If Chromium lacks system libraries, use `flow-qa browser install --with-deps`. See the [UI guide](https://github.com/hyeonse-swing/flow-qa/blob/main/docs/ui.md).
 
 Upgrade Node itself before installing Flow QA; an npm package update does not patch the runtime. The latest security patches follow the [November 11, 2026 Node.js security release](https://nodejs.org/en/blog/vulnerability/november-2026-security-releases/). Node 23 and 25 are not supported. With nvm, run `nvm install 24.22.3` and `nvm use 24.22.3`, then restart any running Flow QA process.
@@ -62,7 +64,7 @@ flow-qa model planner --url http://localhost:11434/v1 --model your-model-id --wo
 flow-qa plan flows/my-flow.md --workspace my-qa
 ```
 
-For authenticated models, add `--key-env FLOW_QA_API_KEY` to the model command and provide that environment variable to the process. The config stores the variable's name, not its value. The flow is sent to the planner endpoint you chose. Natural-language browser action (`act`) and model judgment (`assertAgent`) require a **separately configured** `agent` model that supports tools and images. Fixed clicks, inputs, and assertions run without a model.
+For authenticated models, add `--key-env FLOW_QA_API_KEY` to the model command and provide that environment variable to the process. The config stores the variable's name, not its value. The flow is sent to the planner endpoint you chose. Natural-language browser action (`act`) and model judgment (`assertAgent`) require both a **separately configured** `agent` model that supports tools and images and the optional AI runtime add-on (`npm install ai @ai-sdk/openai-compatible`). Fixed clicks, inputs, assertions, and OpenAI-compatible `plan` runs do not require the AI add-on.
 
 `flow-qa doctor --workspace my-qa` checks local dependencies and whether configured model-key environment variables are present. It does not print key values or call the model server; a present key does not confirm remote authentication.
 
@@ -105,6 +107,8 @@ Use `flow-qa journey` for one case that moves between registered web and mobile 
 ## Mobile targets
 
 Version `0.2.0` adds user-configured iOS and Android targets. Choose **Mobile** in the scenario screen to prepare cases before choosing an app. Later, register the platform, installed app's bundle/package ID, and device in **Connections**, then select that target for execution. Saving settings does not install an app or start a test.
+
+Authoring, validating, generating, and connecting mobile targets work with the default install. Before executing mobile runs, install the optional mobile peer packages (`npm install @e2e-dev/mobile@0.12.5 agent-device@0.21.35`, or with `-g` for a global CLI install).
 
 The CLI equivalents are `plan flow.md --platform mobile --prompt-only` and `connect my-ios --platform ios --bundle-id com.example.app --device "QA iPhone"`; replace the example app and device with your own. Existing web targets and suites remain supported. See the [mobile guide](https://github.com/hyeonse-swing/flow-qa/blob/main/docs/mobile.md) for setup, native steps, and verification limits.
 

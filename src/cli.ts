@@ -238,7 +238,9 @@ async function readArchivedRun(root: string, id: string): Promise<QAReport | und
 }
 
 async function executeRun(options: Omit<RunSuiteOptions, 'signal'>, locale: Locale, rerun = false): Promise<void> {
-  const { runSuite } = await import('./engine.ts');
+  const [{ runSuite }, { isOptionalDependencyMessage }] = await Promise.all([
+    import('./engine.ts'), import('./optional-deps.ts'),
+  ]);
   const controller = new AbortController();
   const interrupt = () => controller.abort();
   process.once('SIGINT', interrupt); process.once('SIGTERM', interrupt);
@@ -250,6 +252,10 @@ async function executeRun(options: Omit<RunSuiteOptions, 'signal'>, locale: Loca
     console.log(localized(locale,
       `Run result: ${report.status}\nQA report: ${resolve(runDir, 'qa-report.md')}\nRaw result: ${resolve(runDir, 'qa-report.json')}`,
       `실행 결과: ${report.status}\nQA 리포트: ${resolve(runDir, 'qa-report.md')}\n원본 결과: ${resolve(runDir, 'qa-report.json')}`));
+    if (report.status === 'blocked') {
+      const optionalReason = report.cases.map((item) => item.reason).find(isOptionalDependencyMessage);
+      if (optionalReason) console.error(`Flow QA: ${safeText(localizeProductMessage(optionalReason, locale))}`);
+    }
     process.exitCode = report.status === 'passed' ? 0 : report.status === 'interrupted' ? 130 : 1;
   } finally { process.off('SIGINT', interrupt); process.off('SIGTERM', interrupt); }
 }
@@ -380,8 +386,8 @@ export async function main(args: string[]): Promise<void> {
       if (second !== undefined || values.target !== undefined) {
         throw new Error(localized(locale, 'Journey targets are set in the case file.', '여정의 대상은 케이스 파일에서 지정하세요.'));
       }
-      const [{ readConfig, readSuiteText }, { runJourney }] = await Promise.all([
-        import('./workspace.ts'), import('./journey.ts'),
+      const [{ readConfig, readSuiteText }, { runJourney }, { isOptionalDependencyMessage }] = await Promise.all([
+        import('./workspace.ts'), import('./journey.ts'), import('./optional-deps.ts'),
       ]);
       const source = resolve(workspace, required(arg, localized(locale, 'Journey file', '여정 파일'), locale));
       const input: unknown = JSON.parse(await readSuiteText(source));
@@ -396,6 +402,10 @@ export async function main(args: string[]): Promise<void> {
         console.log(localized(locale,
           `Journey result: ${report.status}\nQA report: ${resolve(runDir, 'qa-report.md')}\nRun directory: ${runDir}`,
           `여정 결과: ${report.status}\nQA 리포트: ${resolve(runDir, 'qa-report.md')}\n실행 폴더: ${runDir}`));
+        if (report.status === 'blocked') {
+          const optionalReason = report.phases.map((phase) => phase.error).find(isOptionalDependencyMessage);
+          if (optionalReason) console.error(`Flow QA: ${safeText(localizeProductMessage(optionalReason, locale))}`);
+        }
         process.exitCode = report.status === 'passed' ? 0 : report.status === 'interrupted' ? 130 : 1;
       } finally { process.off('SIGINT', interrupt); process.off('SIGTERM', interrupt); }
       return;
@@ -599,8 +609,8 @@ export async function main(args: string[]): Promise<void> {
       return;
     }
     if (command === 'doctor') {
-      const [{ configSchema }, { readConfig }, { targetLabel }] = await Promise.all([
-        import('./schema.ts'), import('./workspace.ts'), import('./targets.ts'),
+      const [{ configSchema }, { readConfig }, { targetLabel }, { AGENT_INSTALL_COMMAND, MOBILE_INSTALL_COMMAND }] = await Promise.all([
+        import('./schema.ts'), import('./workspace.ts'), import('./targets.ts'), import('./optional-deps.ts'),
       ]);
       const config = configSchema.parse(await readConfig(workspace));
       const keyStatus = (apiKeyEnv: string | undefined) => !apiKeyEnv
@@ -610,7 +620,19 @@ export async function main(args: string[]): Promise<void> {
         console.log(`${pkg}: ${await installedVersion(pkg, locale)}`);
       }
       const mobileVersion = await optionalInstalledVersion('@e2e-dev/mobile', locale);
-      console.log(`@e2e-dev/mobile: ${mobileVersion ?? localized(locale, 'not installed (reinstall @ihyeon/flow-qa for mobile runs)', '미설치 (모바일 실행 시 @ihyeon/flow-qa 재설치 필요)')}`);
+      const agentDeviceVersion = await optionalInstalledVersion('agent-device', locale);
+      console.log(`@e2e-dev/mobile: ${mobileVersion && agentDeviceVersion
+        ? mobileVersion
+        : mobileVersion
+          ? localized(locale, `${mobileVersion} (agent-device missing; install with: ${MOBILE_INSTALL_COMMAND})`, `${mobileVersion} (agent-device 미설치; 설치: ${MOBILE_INSTALL_COMMAND})`)
+          : localized(locale, `not installed (optional; for mobile runs: ${MOBILE_INSTALL_COMMAND})`, `미설치 (선택 항목; 모바일 실행 시: ${MOBILE_INSTALL_COMMAND})`)}`);
+      const aiVersion = await optionalInstalledVersion('ai', locale);
+      const openAiCompatVersion = await optionalInstalledVersion('@ai-sdk/openai-compatible', locale);
+      console.log(`ai: ${aiVersion && openAiCompatVersion
+        ? aiVersion
+        : aiVersion
+          ? localized(locale, `${aiVersion} (@ai-sdk/openai-compatible missing; install with: ${AGENT_INSTALL_COMMAND})`, `${aiVersion} (@ai-sdk/openai-compatible 미설치; 설치: ${AGENT_INSTALL_COMMAND})`)
+          : localized(locale, `not installed (optional; for act/assertAgent runs: ${AGENT_INSTALL_COMMAND})`, `미설치 (선택 항목; act/assertAgent 실행 시: ${AGENT_INSTALL_COMMAND})`)}`);
       const hasChromium = await chromiumInstalled();
       console.log(localized(locale, `Node: ${process.version}\nChromium: ${hasChromium ? 'installed' : 'missing (flow-qa browser install)'}\nTargets: ${Object.keys(config.targets).join(', ') || 'none'}\nPlanner model: ${config.planner ? 'configured' : 'not configured (prompt handoff available)'}\nAgent model: ${config.agent ? 'configured' : 'not configured (deterministic tests available)'}`, `Node: ${process.version}\nChromium: ${hasChromium ? '설치됨' : '미설치 (flow-qa browser install)'}\n대상: ${Object.keys(config.targets).join(', ') || '없음'}\n설계 모델: ${config.planner ? '연결 설정됨' : '미연결 (프롬프트 전달 가능)'}\n실행 모델: ${config.agent ? '연결 설정됨' : '미연결 (고정 조작 테스트 가능)'}`));
       if (config.planner) console.log(localized(locale, `Planner API key: ${keyStatus(config.planner.apiKeyEnv)}`, `설계 모델 API 키: ${keyStatus(config.planner.apiKeyEnv)}`));

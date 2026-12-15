@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { isModuleNotFoundError, MOBILE_PACKAGES_MISSING } from './optional-deps.ts';
 import type { Target } from './schema.ts';
 
 export type MobileTarget = Extract<Target, { kind: 'mobile' }>;
@@ -28,14 +29,9 @@ export function isIosSimulatorId(value: string): boolean { return IOS_UDID.test(
 // agent-device's --device name lookup is case-insensitive and treats _ as a space.
 const normalizedName = (value: string): string => value.replaceAll('_', ' ').replace(/\s+/g, ' ').trim().toLowerCase();
 
-export const MOBILE_PACKAGES_MISSING_MESSAGE = 'Mobile runtime packages (@e2e-dev/mobile, agent-device) are not installed. Reinstall @ihyeon/flow-qa to run mobile tests.';
+export const MOBILE_PACKAGES_MISSING_MESSAGE = MOBILE_PACKAGES_MISSING;
 
 class MissingMobilePackagesError extends Error {}
-
-function isModuleNotFound(error: unknown): boolean {
-  const code = (error as { code?: unknown })?.code;
-  return code === 'ERR_MODULE_NOT_FOUND' || code === 'MODULE_NOT_FOUND';
-}
 
 async function localDevices(platform: MobileTarget['platform']): Promise<readonly MobileDevice[]> {
   // Resolve both packages only when a user starts a native run. Listing devices
@@ -45,7 +41,7 @@ async function localDevices(platform: MobileTarget['platform']): Promise<readonl
     const { createAgentDeviceClient } = await import('agent-device');
     return createAgentDeviceClient().devices.list({ platform });
   } catch (error) {
-    if (isModuleNotFound(error)) throw new MissingMobilePackagesError(MOBILE_PACKAGES_MISSING_MESSAGE);
+    if (isModuleNotFoundError(error)) throw new MissingMobilePackagesError(MOBILE_PACKAGES_MISSING_MESSAGE);
     throw error;
   }
 }

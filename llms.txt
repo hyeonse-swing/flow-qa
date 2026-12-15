@@ -1,6 +1,7 @@
 # Flow QA
 
 > Local CLI and UI for planning user-flow cases and recording evidence-backed QA results.
+> Default install (`npm install @ihyeon/flow-qa`) covers web runs, CLI, and UI; optional peer add-ons enable native mobile runs (`npm install @e2e-dev/mobile@0.12.5 agent-device@0.21.35`) and AI `act`/`assertAgent` steps (`npm install ai @ai-sdk/openai-compatible`).
 
 - [AI assistant guide](docs/ai.md): Install the portable skill, plan and review cases, choose a runner or external agent handoff.
 - [Portable skill](skills/flow-qa/SKILL.md): Instructions that can be copied with its references into a project's `.agents/skills` directory.

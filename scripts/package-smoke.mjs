@@ -51,6 +51,11 @@ try {
   assert.equal(metadata.version, expected.version, 'Installed package version must match this release.');
   assert.equal(Object.hasOwn(metadata.dependencies ?? {}, '@hyeonse/design-system'), false, 'Installed consumers must not fetch the design-system source archive.');
   await assert.rejects(stat(path.join(consumer, 'node_modules', '@hyeonse', 'design-system')), { code: 'ENOENT' });
+  for (const optionalPkg of ['@e2e-dev/mobile', 'agent-device', 'ai', '@ai-sdk/openai-compatible']) {
+    assert.equal(Object.hasOwn(metadata.dependencies ?? {}, optionalPkg), false, `Optional peer ${optionalPkg} must not be in dependencies.`);
+    assert.equal(metadata.peerDependenciesMeta?.[optionalPkg]?.optional, true, `Optional peer ${optionalPkg} must be marked optional.`);
+    await assert.rejects(stat(path.join(consumer, 'node_modules', ...optionalPkg.split('/'))), { code: 'ENOENT' });
+  }
   const designSystemAssets = path.join(installed, 'dist', 'src', 'ui', 'design-system');
   for (const asset of ['tokens.css', 'components.css', 'preferences.js', 'LICENSE']) {
     assert.ok((await stat(path.join(designSystemAssets, asset))).isFile(), `Missing copied design-system asset: ${asset}`);
@@ -66,7 +71,8 @@ try {
   cli('init', 'workspace');
   const doctor = cli('doctor', '--workspace', 'workspace');
   assert.match(doctor, /e2e/);
-  assert.match(doctor, /@e2e-dev\/mobile: 0\./);
+  assert.match(doctor, /@e2e-dev\/mobile: not installed \(optional; for mobile runs: npm install @e2e-dev\/mobile@0\.12\.5 agent-device@0\.21\.35\)/);
+  assert.match(doctor, /ai: not installed \(optional; for act\/assertAgent runs: npm install ai @ai-sdk\/openai-compatible\)/);
   assert.match(cli('browser', 'install', '--help'), /browser install/);
   cli('validate', 'cases/task-flow.json', '--workspace', 'workspace');
   // The installed agent handoff and review path must not load the e2e engine or Playwright.
@@ -117,6 +123,11 @@ registerHooks({ resolve(specifier, context, nextResolve) {
   cli('connect', 'my-ios', '--platform', 'ios', '--bundle-id', 'com.example.app', '--device', 'QA iPhone', '--workspace', 'workspace');
   cli('connect', 'my-android', '--platform', 'android', '--bundle-id', 'com.example.app', '--device', 'emulator-5554', '--workspace', 'workspace');
   assert.match(cli('doctor', '--workspace', 'workspace'), /Mobile target my-android:/);
+  const mobileBlocked = spawnSync(process.execPath, [npmCLI, 'exec', '--offline', '--no', '--', 'flow-qa', 'run', 'cases/mobile-smoke.json', '--target', 'my-ios', '--workspace', 'workspace'], { cwd: consumer, encoding: 'utf8', timeout: 60_000 });
+  assert.equal(mobileBlocked.status, 1);
+  assert.match(mobileBlocked.stdout, /Run result: blocked/);
+  assert.match(mobileBlocked.stderr, /npm install @e2e-dev\/mobile@0\.12\.5 agent-device@0\.21\.35/);
+  assert.doesNotMatch(mobileBlocked.stderr, /ERR_MODULE_NOT_FOUND/);
   child = spawn(process.execPath, [bin, 'ui', '--demo', '--port', '0'], { cwd: consumer, stdio: ['ignore', 'pipe', 'pipe'] });
   let output = ''; let errors = '';
   child.stdout.on('data', chunk => { output += chunk; }); child.stderr.on('data', chunk => { errors += chunk; });

@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { selectCases } from './case-selection.ts';
 import { compileSuiteWithStepMap, type CompiledStepMap } from './compiler.ts';
 import type { CheckMobileApp, ListMobileDevices } from './mobile-runtime.ts';
+import { assertOptionalDependency, OptionalDependencyError, resolveOptionalPackage } from './optional-deps.ts';
 import { failureReport, normalizeReport1, renderMarkdown, stoppedReport, type QAReport } from './report.ts';
 import { configSchema, suiteSchema, type Config, type Suite, type Target } from './schema.ts';
 import { reportTarget, targetKind, type ReportTarget } from './targets.ts';
@@ -42,30 +43,15 @@ function agentCase(testCase: Suite['cases'][number]): boolean {
   return testCase.steps.some((step) => step.type === 'act' || step.type === 'assertAgent');
 }
 
-const MOBILE_PACKAGES_MISSING = 'Mobile runtime packages (@e2e-dev/mobile, agent-device) are not installed. Reinstall @ihyeon/flow-qa to run mobile tests.';
-const AGENT_PACKAGES_MISSING = 'AI agent runtime packages (ai, @ai-sdk/openai-compatible) are not installed. Reinstall @ihyeon/flow-qa to run act/assertAgent steps.';
-
-function packageModule(specifier: string, missingMessage?: string): string {
-  try { return import.meta.resolve(specifier); }
-  catch (error) {
-    const code = (error as { code?: unknown })?.code;
-    if (missingMessage && (code === 'ERR_MODULE_NOT_FOUND' || code === 'MODULE_NOT_FOUND')) {
-      throw new BlockedRun(missingMessage);
-    }
-    throw error;
-  }
-}
-
-function hasInstalledPackage(specifier: string): boolean {
-  try { import.meta.resolve(specifier); return true; }
-  catch { return false; }
+function packageModule(specifier: string): string {
+  return import.meta.resolve(specifier);
 }
 
 function compiledTest(suite: Suite, target: Target): { source: string; stepMap: CompiledStepMap } {
   const compiled = compileSuiteWithStepMap(suite, target);
   const mobile = target.kind === 'mobile';
   const engineImport = mobile
-    ? compiled.source.replace("from '@e2e-dev/mobile'", () => `from ${JSON.stringify(packageModule('@e2e-dev/mobile', MOBILE_PACKAGES_MISSING))}`)
+    ? compiled.source.replace("from '@e2e-dev/mobile'", () => `from ${JSON.stringify(resolveOptionalPackage('@e2e-dev/mobile', 'mobile'))}`)
     : compiled.source.replace("from '@e2e-dev/web'", () => `from ${JSON.stringify(packageModule('@e2e-dev/web'))}`);
   return { ...compiled, source: engineImport.replace("from 'e2e'", () => `from ${JSON.stringify(packageModule('e2e'))}`) };
 }
@@ -76,17 +62,17 @@ function generatedConfig(suite: Suite, config: Config, options: RunSuiteOptions,
   if (!target) throw new Error(`Target not found: ${targetName}`);
   const mobile = target.kind === 'mobile';
   const lines = mobile
-    ? [`import { mobile } from ${JSON.stringify(packageModule('@e2e-dev/mobile', MOBILE_PACKAGES_MISSING))};`]
+    ? [`import { mobile } from ${JSON.stringify(resolveOptionalPackage('@e2e-dev/mobile', 'mobile'))};`]
     : [`import { web } from ${JSON.stringify(packageModule('@e2e-dev/web'))};`];
   if (mobile) {
-    if (agentAvailable) lines.push(`import { mobileTools } from ${JSON.stringify(packageModule('@e2e-dev/mobile/tools', MOBILE_PACKAGES_MISSING))};`);
+    if (agentAvailable) lines.push(`import { mobileTools } from ${JSON.stringify(resolveOptionalPackage('@e2e-dev/mobile/tools', 'mobile'))};`);
     lines.push(`const engine = mobile({ platform: ${JSON.stringify(target.platform)}, device: ${JSON.stringify(sdkDevice ?? target.device)}, session: ${JSON.stringify(runId)} });`);
   }
   if (mobile && iosSimulator) {
     lines.push(`import { withIosSimulatorTaps } from ${JSON.stringify(new URL(import.meta.url.endsWith('.ts') ? './ios-simulator-tap.ts' : './ios-simulator-tap.js', import.meta.url).href)};`);
     lines.push(`const targetEngine = withIosSimulatorTaps(engine, ${JSON.stringify(runId)}, ${JSON.stringify(target.bundleId)});`);
   }
-  if (agentAvailable) lines.push(`import { createOpenAICompatible } from ${JSON.stringify(packageModule('@ai-sdk/openai-compatible', AGENT_PACKAGES_MISSING))};`);
+  if (agentAvailable) lines.push(`import { createOpenAICompatible } from ${JSON.stringify(resolveOptionalPackage('@ai-sdk/openai-compatible', 'agent'))};`);
   const agent = config.agent;
   const agents = agentAvailable && agent ? `,
   agents: { default: { model: createOpenAICompatible({
@@ -253,8 +239,10 @@ export async function runSuite(options: RunSuiteOptions): Promise<RunSuiteResult
     let sdkDevice: string | undefined;
     let iosSimulator = false;
     if (selectedTarget.kind === 'mobile') {
-      if (!hasInstalledPackage('@e2e-dev/mobile') || !hasInstalledPackage('agent-device')) {
-        blockAll(executionSuite, MOBILE_PACKAGES_MISSING);
+      try { assertOptionalDependency('mobile'); }
+      catch (error) {
+        if (error instanceof OptionalDependencyError) blockAll(executionSuite, error.message);
+        throw error;
       }
       const mobileRuntime = await import('./mobile-runtime.ts');
       if (runnable.length > 0 && !options.signal?.aborted) {
@@ -273,8 +261,12 @@ export async function runSuite(options: RunSuiteOptions): Promise<RunSuiteResult
         && mobileRuntime.isIosSimulatorId(sdkDevice ?? selectedTarget.device);
     }
     const agentAvailable = runnable.some(agentCase);
-    if (agentAvailable && (!hasInstalledPackage('ai') || !hasInstalledPackage('@ai-sdk/openai-compatible'))) {
-      blockAll(executionSuite, AGENT_PACKAGES_MISSING);
+    if (agentAvailable) {
+      try { assertOptionalDependency('agent'); }
+      catch (error) {
+        if (error instanceof OptionalDependencyError) blockAll(executionSuite, error.message);
+        throw error;
+      }
     }
     const executable = runnableSuite(executionSuite, blocked);
     const testFile = path.join(runDir, TEST_FILE);
@@ -323,7 +315,10 @@ export async function runSuite(options: RunSuiteOptions): Promise<RunSuiteResult
       }
     }
   } catch (error) {
-    const status = options.signal?.aborted ? 'interrupted' : error instanceof BlockedRun ? 'blocked' : 'error';
+    const status = options.signal?.aborted ? 'interrupted' : (error instanceof BlockedRun || error instanceof OptionalDependencyError) ? 'blocked' : 'error';
+    if (error instanceof OptionalDependencyError) {
+      for (const testCase of executionSuite.cases) if (!blocked.has(testCase.id)) blocked.set(testCase.id, error.message);
+    }
     report = failureReport(context(), status, error instanceof Error ? error.message : String(error));
     if (status === 'blocked') report.errors = [];
   } finally {

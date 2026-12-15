@@ -180,11 +180,63 @@ registerHooks({ resolve(specifier, context, nextResolve) {
     const hookUrl = pathToFileURL(hook).href;
 
     const doctorEn = await exec(process.execPath, ['--import', hookUrl, bin, 'doctor', '--workspace', dir, '--lang', 'en']);
-    assert.match(doctorEn.stdout, /@e2e-dev\/mobile: not installed \(reinstall @ihyeon\/flow-qa for mobile runs\)/);
+    assert.match(doctorEn.stdout, /@e2e-dev\/mobile: not installed \(optional; for mobile runs: npm install @e2e-dev\/mobile@0\.12\.5 agent-device@0\.21\.35\)/);
+    assert.match(doctorEn.stdout, /ai: not installed \(optional; for act\/assertAgent runs: npm install ai @ai-sdk\/openai-compatible\)/);
     const doctorKo = await exec(process.execPath, ['--import', hookUrl, bin, 'doctor', '--workspace', dir, '--lang', 'ko']);
-    assert.match(doctorKo.stdout, /@e2e-dev\/mobile: 미설치 \(모바일 실행 시 @ihyeon\/flow-qa 재설치 필요\)/);
+    assert.match(doctorKo.stdout, /@e2e-dev\/mobile: 미설치 \(선택 항목; 모바일 실행 시: npm install @e2e-dev\/mobile@0\.12\.5 agent-device@0\.21\.35\)/);
+    assert.match(doctorKo.stdout, /ai: 미설치 \(선택 항목; act\/assertAgent 실행 시: npm install ai @ai-sdk\/openai-compatible\)/);
 
-    const script = `import { runSuite, renderMarkdown } from ${JSON.stringify(indexUrl)};
+    const mobileCaseFile = join(dir, 'cases', 'mobile-optional.json');
+    await writeFile(mobileCaseFile, JSON.stringify({
+      schemaVersion: 'flow-qa/suite-1', platform: 'mobile', id: 'mob-cli', title: 'Mob CLI',
+      requirements: [{ id: 'R1', text: 'Open' }],
+      cases: [{ id: 'C1', title: 'Open', requirementIds: ['R1'], preconditions: [], questions: [],
+        steps: [{ type: 'launchApp' }, { type: 'assertVisible', locator: { by: 'text', value: 'Home' }, visible: true }] }],
+    }));
+    await exec(process.execPath, ['--import', hookUrl, bin, 'connect', 'phone', '--platform', 'ios', '--bundle-id', 'com.example.app', '--device', 'iPhone', '--workspace', dir]);
+    await assert.rejects(
+      exec(process.execPath, ['--import', hookUrl, bin, 'run', 'cases/mobile-optional.json', '--target', 'phone', '--workspace', dir, '--lang', 'en']),
+      (error: unknown) => {
+        const err = error as { code: number; stdout: string; stderr: string };
+        assert.equal(err.code, 1);
+        assert.match(err.stdout, /Run result: blocked/);
+        assert.match(err.stderr, /npm install @e2e-dev\/mobile@0\.12\.5 agent-device@0\.21\.35/);
+        assert.doesNotMatch(err.stderr, /ERR_MODULE_NOT_FOUND/);
+        return true;
+      },
+    );
+    await assert.rejects(
+      exec(process.execPath, ['--import', hookUrl, bin, 'run', 'cases/mobile-optional.json', '--target', 'phone', '--workspace', dir, '--lang', 'ko']),
+      (error: unknown) => {
+        const err = error as { code: number; stdout: string; stderr: string };
+        assert.equal(err.code, 1);
+        assert.match(err.stdout, /실행 결과: blocked/);
+        assert.match(err.stderr, /다음 명령으로 설치하세요: npm install @e2e-dev\/mobile@0\.12\.5 agent-device@0\.21\.35/);
+        return true;
+      },
+    );
+
+    const aiCaseFile = join(dir, 'cases', 'ai-optional.json');
+    await writeFile(aiCaseFile, JSON.stringify({
+      schemaVersion: 'flow-qa/suite-1', id: 'ai-cli', title: 'AI CLI',
+      requirements: [{ id: 'R1', text: 'Act' }],
+      cases: [{ id: 'C1', title: 'Act', requirementIds: ['R1'], preconditions: [], questions: [],
+        steps: [{ type: 'assertAgent', instruction: 'See heading' }] }],
+    }));
+    await exec(process.execPath, ['--import', hookUrl, bin, 'model', 'agent', '--url', 'http://127.0.0.1:11434/v1', '--model', 'demo-model', '--workspace', dir]);
+    await assert.rejects(
+      exec(process.execPath, ['--import', hookUrl, bin, 'run', 'cases/ai-optional.json', '--target', 'demo', '--workspace', dir, '--lang', 'en']),
+      (error: unknown) => {
+        const err = error as { code: number; stdout: string; stderr: string };
+        assert.equal(err.code, 1);
+        assert.match(err.stdout, /Run result: blocked/);
+        assert.match(err.stderr, /npm install ai @ai-sdk\/openai-compatible/);
+        assert.doesNotMatch(err.stderr, /ERR_MODULE_NOT_FOUND/);
+        return true;
+      },
+    );
+
+    const script = `import { runSuite, renderMarkdown, validateSuite, compileSuite } from ${JSON.stringify(indexUrl)};
 const workspace = ${JSON.stringify(dir)};
 const mobileSuite = {
   schemaVersion: 'flow-qa/suite-1', platform: 'mobile', id: 'mob', title: 'Mob',
@@ -217,6 +269,9 @@ const webSuite = {
   cases: [{ id: 'C1', title: 'Open', requirementIds: ['R1'], preconditions: [], questions: [],
     steps: [{ type: 'assertUrl', expected: '/' }] }],
 };
+const validated = validateSuite(webSuite);
+if (!validated.ok) throw new Error('Expected valid web suite');
+const compiled = compileSuite(validated.suite);
 const abort = new AbortController(); abort.abort();
 const webResult = await runSuite({ workspace, suite: webSuite, config: agentConfig, targetName: 'web', signal: abort.signal });
 console.log(JSON.stringify({
@@ -227,21 +282,23 @@ console.log(JSON.stringify({
   agentReason: agentResult.report.cases[0]?.reason,
   agentKo: renderMarkdown(agentResult.report, 'ko'),
   webStatus: webResult.report.status,
+  webCompiled: compiled.includes('@e2e-dev/web'),
 }));`;
     const runOutput = await exec(process.execPath, ['--import', hookUrl, '--input-type=module', '-e', script]);
     const summary = JSON.parse(runOutput.stdout) as {
       mobileStatus: string; mobileReason: string; mobileKo: string;
-      agentStatus: string; agentReason: string; agentKo: string; webStatus: string;
+      agentStatus: string; agentReason: string; agentKo: string; webStatus: string; webCompiled: boolean;
     };
     assert.equal(summary.mobileStatus, 'blocked');
-    assert.match(summary.mobileReason, /Reinstall @ihyeon\/flow-qa to run mobile tests/);
+    assert.match(summary.mobileReason, /npm install @e2e-dev\/mobile@0\.12\.5 agent-device@0\.21\.35/);
     assert.doesNotMatch(summary.mobileReason, /ERR_MODULE_NOT_FOUND/);
-    assert.match(summary.mobileKo, /@ihyeon\/flow\\-qa를 다시 설치하세요/);
+    assert.match(summary.mobileKo, /다음 명령으로 설치하세요: npm install @e2e\\-dev\/mobile@0\\\.12\\\.5 agent\\-device@0\\\.21\\\.35/);
     assert.equal(summary.agentStatus, 'blocked');
-    assert.match(summary.agentReason, /Reinstall @ihyeon\/flow-qa to run act\/assertAgent steps/);
+    assert.match(summary.agentReason, /npm install ai @ai-sdk\/openai-compatible/);
     assert.doesNotMatch(summary.agentReason, /ERR_MODULE_NOT_FOUND/);
-    assert.match(summary.agentKo, /@ihyeon\/flow\\-qa를 다시 설치하세요/);
+    assert.match(summary.agentKo, /다음 명령으로 설치하세요: npm install ai @ai\\-sdk\/openai\\-compatible/);
     assert.equal(summary.webStatus, 'interrupted');
+    assert.equal(summary.webCompiled, true);
   } finally {
     await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   }
