@@ -343,6 +343,31 @@ test('CLI selects repeated case IDs without executing or hiding unselected cases
     assert.match(output, /omitted cases were not evaluated/);
   } finally { await rm(dir, {recursive:true,force:true}); }
 });
+test('CLI validates the engine title limit before running a suite', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'flow-qa-title-cli-'));
+  const qa = (...args: string[]) => exec(process.execPath, [bin, ...args, '--workspace', dir, '--lang', 'en']);
+  try {
+    await qa('init');
+    const file = 'cases/task-flow.json';
+    const suite = await readSuite(join(dir, file));
+    suite.cases[0]!.title = '주'.repeat(150);
+    await writeFile(join(dir, file), JSON.stringify(suite));
+    assert.match((await qa('validate', file)).stdout, /valid cases/);
+
+    suite.cases[0]!.title = '주'.repeat(180);
+    await writeFile(join(dir, file), JSON.stringify(suite));
+    for (const operation of ['validate', 'run']) {
+      await assert.rejects(qa(operation, file), (error: unknown) => {
+        const { code, stderr } = error as { code: number; stderr: string };
+        assert.equal(code, 2);
+        assert.match(stderr, /512 UTF-8 bytes after NFC normalization.*Shorten the case title or ID/);
+        return true;
+      });
+    }
+    assert.deepEqual((await readdir(join(dir, '.flowqa/runs')).catch(() => [])).filter(name => name !== '.gitignore'), []);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
 test('CLI supports a separate workspace, prompt handoff, validation and safe generation', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'flow-qa-cli-'));
   const qa = (...args: string[]) => exec(process.execPath, [bin, ...args, '--workspace', dir]);

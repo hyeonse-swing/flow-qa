@@ -54,6 +54,7 @@ flow-qa ui --workspace my-qa
 ```
 
 The CLI also supports `flow-qa validate cases/my-flow.json --workspace my-qa`, `flow-qa generate cases/my-flow.json --workspace my-qa`, then `flow-qa run cases/my-flow.json --target preview --workspace my-qa`. Run `flow-qa --help` for all commands. Target and model URLs require HTTPS; HTTP is allowed only on loopback.
+The generated test title, `[ID] title`, supports up to 512 UTF-8 bytes after NFC normalization. If validation flags a case title, shorten the title or its case ID.
 
 CLI product messages default to English; `--lang en|ko` overrides the optional `FLOW_QA_LANG` environment variable. Saved report files keep English product wording and unchanged status codes; the UI can download report Markdown with labels in the selected UI language.
 

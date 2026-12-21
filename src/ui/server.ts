@@ -8,6 +8,7 @@ import { z } from 'zod';
 import { compileSuite } from '../compiler.ts';
 import { CaseSelectionError, selectCases } from '../case-selection.ts';
 import { runSuite, type RunSuiteOptions, type RunSuiteResult } from '../engine.ts';
+import { CASE_TITLE_LENGTH_MESSAGE } from '../case-title.ts';
 import { localeFromAcceptLanguage, localizeProductMessage, type Locale } from '../i18n.ts';
 import { EvidenceError, readEvidence } from './evidence.ts';
 import { buildPlanningPrompt, planFlow, PlannerError } from '../planner.ts';
@@ -118,6 +119,7 @@ const KNOWN_SCHEMA_MESSAGES = new Map([
   ['Every requirement must be covered by a case, including blocked cases.', 'Every requirement must be covered by a case, including blocked cases.'],
   ['Unknown requirement ID.', 'Unknown requirement ID.'],
   ['A runnable case needs an explicit assertion.', 'A runnable case needs an explicit assertion.'],
+  [CASE_TITLE_LENGTH_MESSAGE, CASE_TITLE_LENGTH_MESSAGE],
 ]);
 function safeIssues(issues: z.ZodIssue[]): { path: string; message: string }[] {
   return issues.slice(0, 8).map((issue) => {
@@ -149,7 +151,7 @@ function plannerFailure(error: PlannerError): HTTPError {
   if (error.code === 'invalid-suite') {
     const allowedMessages = new Set(['A JSON object response is required.', 'A runnable case needs an expected-result assertion.',
       'Check requirement links, duplicate IDs, and assertions.', 'Check required values, types, and limits in the case schema.',
-      'The suite platform must match the selected planning platform.']);
+      'The suite platform must match the selected planning platform.', CASE_TITLE_LENGTH_MESSAGE]);
     const allowedPaths = new Set([...SCHEMA_FIELDS, 'response', 'suite', '?']);
     const issues = error.issues?.slice(0, 8).map((issue) => ({
       path: issue.path.split('.').slice(0, 8).every((part) => allowedPaths.has(part) || /^(?:0|[1-9][0-9]?)$/.test(part)) ? issue.path : 'suite',

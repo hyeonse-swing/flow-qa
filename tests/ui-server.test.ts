@@ -182,7 +182,7 @@ test('concurrent API requests localize product guidance without changing status 
   const app = await fixture();
   try {
     const suite = await readSuite(path.join(app.workspace, 'cases', 'task-flow.json'));
-    const malformed = { ...suite, cases: suite.cases.map((item, index) => index === 0 ? { ...item, title: '' } : item) };
+    const malformed = { ...suite, cases: suite.cases.map((item, index) => index === 0 ? { ...item, title: '주'.repeat(180) } : item) };
     const submit = (language: string) => fetch(`${app.server.url}/api/compile`, {
       method: 'POST', headers: { 'content-type': 'application/json', 'x-flowqa-token': app.token, 'accept-language': language },
       body: JSON.stringify({ suite: malformed }),
@@ -197,7 +197,8 @@ test('concurrent API requests localize product guidance without changing status 
     assert.equal(korean.error, '입력 형식이 올바르지 않습니다.');
     assert.deepEqual(englishAgain, english);
     assert.deepEqual(korean.issues.map((issue) => issue.path), english.issues.map((issue) => issue.path));
-    assert.ok(english.issues.some((issue) => issue.message !== korean.issues.find((translated) => translated.path === issue.path)?.message));
+    assert.match(english.issues.find((issue) => issue.path === '$.suite.cases[0].title')?.message ?? '', /512 UTF-8 bytes.*Shorten the case title or ID/);
+    assert.match(korean.issues.find((issue) => issue.path === '$.suite.cases[0].title')?.message ?? '', /UTF-8 512바이트.*케이스 제목이나 ID를 줄이세요/);
   } finally { await app.close(); }
 });
 

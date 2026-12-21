@@ -57,14 +57,14 @@ test('missing configured model blocks only agent cases while preparing determini
   assert.match(generated, /test\("\[C1\] normal"/);
 });
 
-test('collection/process failure still emits an error report and never marks the case passed', async () => {
+test('direct runSuite reports an oversized title before generating an engine test', async () => {
   const workspace = mkdtempSync(path.join(os.tmpdir(), 'flow-qa-engine-'));
-  // flow-qa permits an 8 KiB title, while e2e rejects a title over 512 UTF-8 bytes during collection.
-  const result = await runSuite({ workspace, suite: suite('X'.repeat(513), false), config, targetName: 'local' });
+  const result = await runSuite({ workspace, suite: suite('주'.repeat(180), false), config, targetName: 'local' });
   assert.equal(result.report.status, 'error');
   assert.equal(result.report.cases[0]?.status, 'error');
-  assert.ok(result.report.errors.length > 0);
-  assert.ok(readFileSync(path.join(result.runDir, 'qa-report.json'), 'utf8').includes('"status": "error"'));
+  assert.match(result.report.errors.join(' '), /512 UTF-8 bytes after NFC normalization/);
+  assert.match(readFileSync(path.join(result.runDir, 'qa-report.json'), 'utf8'), /Shorten the case title or ID/);
+  assert.equal(existsSync(path.join(result.runDir, 'suite.e2e.ts')), false);
 });
 
 test('direct runSuite rejects a stale source before launching e2e and still writes the report', async () => {

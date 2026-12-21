@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { CASE_TITLE_LENGTH_MESSAGE, formatCaseTitle, MAX_E2E_TITLE_BYTES } from './case-title.ts';
 
 const text = z.string().trim().min(1).max(8192);
 export const idSchema = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$/);
@@ -34,7 +35,10 @@ const caseSchema = z.object({
   preconditions: z.array(text).default([]),
   questions: z.array(text).default([]),
   steps: z.array(stepSchema).min(1).max(100),
-}).strict();
+}).strict().superRefine(({ id, title }, ctx) => {
+  const bytes = Buffer.byteLength(formatCaseTitle(id, title), 'utf8');
+  if (bytes > MAX_E2E_TITLE_BYTES) ctx.addIssue({ code: 'custom', path: ['title'], message: CASE_TITLE_LENGTH_MESSAGE });
+});
 
 export const suiteSchema = z.object({
   schemaVersion: z.literal('flow-qa/suite-1'),

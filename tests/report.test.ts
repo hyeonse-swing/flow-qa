@@ -38,6 +38,17 @@ function context(rawDir: string): ReportContext {
     startedAt: at, finishedAt: at, rawDir, testFile: path.join(path.dirname(rawDir), 'suite.e2e.ts'), blockedReasons: new Map([['C', 'Unresolved question']]) };
 }
 
+test('normalized engine titles still match the original authored case', () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'flow-qa-nfc-report-'));
+  const title = '주'.normalize('NFD');
+  const authored = { ...suite, cases: [{ ...suite.cases[0]!, title }] };
+  const reportContext = { ...context(root), suite: authored, blockedReasons: new Map() };
+  const engineCase = { ...result('A', 'passed', [attempt(0, 'passed')]), titlePath: ['[A] 주'] };
+  const report = normalizeReport1(raw([engineCase], 'passed'), reportContext);
+  assert.equal(report.status, 'passed');
+  assert.equal(report.cases[0]?.title, title);
+});
+
 test('shows possible causes only when the run did not pass', () => {
   const root = mkdtempSync(path.join(os.tmpdir(), 'flow-qa-report-'));
   const reportContext: ReportContext = { ...context(root), suite: { ...suite, cases: [suite.cases[0]!] }, blockedReasons: new Map() };

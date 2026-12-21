@@ -54,6 +54,7 @@ flow-qa ui --workspace my-qa
 ```
 
 CLI만으로도 `flow-qa validate cases/my-flow.json --workspace my-qa`, `flow-qa generate cases/my-flow.json --workspace my-qa`, `flow-qa run cases/my-flow.json --target preview --workspace my-qa` 순서로 사용할 수 있습니다. `flow-qa --help`는 전체 명령을 보여줍니다. 대상과 모델 서버는 HTTPS를 사용하며 HTTP는 루프백 주소에서만 허용합니다.
+생성된 테스트 제목은 `[ID] 제목` 전체를 NFC 정규화한 후 UTF-8로 최대 512바이트까지 지원해요. 검증에서 제목 길이 오류가 나오면 케이스 제목이나 ID를 줄이세요.
 
 CLI 제품 문구는 영어가 기본이며 `--lang en|ko`가 선택적 환경 변수 `FLOW_QA_LANG`보다 우선합니다. 저장된 리포트 파일은 영어 제품 문구와 기존 상태 코드를 유지하고, UI에서는 선택한 언어의 제품 라벨로 Markdown 리포트를 내려받을 수 있습니다.
 

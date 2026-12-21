@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { CASE_TITLE_LENGTH_MESSAGE } from './case-title.ts';
 import { plannerSchema, suiteSchema, type PlannerConnection, type Suite } from './schema.ts';
 
 const PLANNING_TIMEOUT_MS = 60_000;
@@ -31,7 +32,8 @@ function parsePlannedSuite(content: string, platform: PlanningPlatform): Suite {
   const fields = new Set(['schemaVersion', 'platform', 'id', 'title', 'source', 'file', 'sha256', 'requirements', 'cases', 'text', 'requirementIds', 'preconditions', 'questions', 'steps', 'type', 'path', 'direction', 'locator', 'by', 'value', 'name', 'instruction', 'visible', 'expected', 'match']);
   const issues = parsed.error.issues.slice(0, 8).map((issue) => ({
     path: issue.path.slice(0, 8).map((part) => typeof part === 'number' ? String(part) : fields.has(String(part)) ? String(part) : '?').join('.') || 'suite',
-    message: issue.code === 'custom' && issue.message === 'A runnable case needs an explicit assertion.' ? 'A runnable case needs an expected-result assertion.'
+    message: issue.message === CASE_TITLE_LENGTH_MESSAGE ? CASE_TITLE_LENGTH_MESSAGE
+      : issue.code === 'custom' && issue.message === 'A runnable case needs an explicit assertion.' ? 'A runnable case needs an expected-result assertion.'
       : issue.code === 'custom' ? 'Check requirement links, duplicate IDs, and assertions.' : 'Check required values, types, and limits in the case schema.',
   }));
   throw new PlannerError('invalid-suite', 'Planner provider returned an invalid suite.', undefined, issues);
@@ -70,6 +72,7 @@ export function buildPlanningPrompt(flowMarkdown: string, platform: PlanningPlat
     'The supplied flow is the sole ground truth for requirements, paths, labels, outcomes, and preconditions. Do not invent product behavior.',
     'Distinguish desired behavior or policy from observations of the current code or UI. An observation alone does not establish the expected outcome; ask a question when intent is unclear.',
     'Each requirement must map to at least one case. Use stable unique IDs and reference only existing requirement IDs.',
+    CASE_TITLE_LENGTH_MESSAGE,
     'Use explicit locators and observable assertions. A runnable case must have an assertion; do not treat an action as proof of success.',
     'If a necessary precondition, credential, setup, expected result, selector, or behavior is unspecified, put a concrete question in questions and treat that case as blocked. Preconditions are descriptive, not automatically unresolved: establish each one with executable setup or an observable assertion when the flow gives enough information. Otherwise ask a concrete question. Do not fabricate a passing assertion.',
     'Use act or assertAgent only for behavior that cannot be expressed with the explicit step vocabulary. Never generate arbitrary JavaScript, eval, shell commands, secrets, credentials, or instructions to bypass this schema.',

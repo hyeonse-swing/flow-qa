@@ -1,3 +1,4 @@
+import { formatCaseTitle } from './case-title.ts';
 import { suiteSchema, type Case, type Locator, type Step, type Suite, type Target } from './schema.ts';
 
 const literal = (value: string | boolean): string => JSON.stringify(value);
@@ -96,7 +97,7 @@ export function compileSuiteWithStepMap(suite: Suite, target?: Target): { source
   append("import { expect } from 'e2e';");
   append('');
   for (const testCase of parsed.cases) {
-    const title = literal(`[${testCase.id}] ${testCase.title}`);
+    const title = literal(formatCaseTitle(testCase.id, testCase.title));
     const locations = {
       setupLines: [] as number[],
       stepLines: [] as number[][],

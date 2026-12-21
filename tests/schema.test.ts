@@ -13,6 +13,30 @@ test('runnable cases require an assertion and a known requirement', () => {
   assert.equal(suiteSchema.safeParse(suite).success, false);
 });
 
+test('case title length uses UTF-8 bytes after NFC and includes the generated ID prefix', () => {
+  const suite = structuredClone(demoSuite);
+  const testCase = suite.cases[0]!;
+  testCase.id = 'C1';
+  const boundary = '주'.repeat(169); // 507 title bytes and a five-byte prefix.
+  const decomposed = boundary.normalize('NFD');
+  for (const title of ['주'.repeat(150), boundary, decomposed]) {
+    testCase.title = title;
+    assert.equal(suiteSchema.parse(suite).cases[0]!.title, title);
+  }
+  for (const title of [boundary + 'a', '주'.repeat(180)]) {
+    testCase.title = title;
+    const result = suiteSchema.safeParse(suite);
+    assert.equal(result.success, false);
+    assert.deepEqual(result.error.issues[0]?.path, ['cases', 0, 'title']);
+    assert.match(result.error.issues[0]?.message ?? '', /512 UTF-8 bytes after NFC normalization.*\[ID\] prefix/);
+  }
+
+  testCase.title = boundary;
+  testCase.id = 'C12';
+  testCase.questions = ['Awaiting approval'];
+  assert.equal(suiteSchema.safeParse(suite).success, false);
+});
+
 test('planner and agent accept only generic OpenAI-compatible model metadata', () => {
   const model = { baseURL: 'https://model.example/v1', model: 'test-model', apiKeyEnv: 'FLOW_QA_TEST_KEY' };
   assert.equal(plannerSchema, modelSchema);

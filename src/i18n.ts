@@ -1,3 +1,5 @@
+import { CASE_TITLE_LENGTH_MESSAGE, MAX_E2E_TITLE_BYTES } from './case-title.ts';
+
 export type Locale = 'en' | 'ko';
 
 export function localeFromEnv(value = process.env.FLOW_QA_LANG): Locale {
@@ -119,6 +121,7 @@ const koreanMessages: Record<string, string> = {
   'Could not handle the request.': '요청을 처리하지 못했습니다.',
   'Evidence files must be 10 MiB or smaller.': '증거 파일은 10 MiB 이하만 열 수 있습니다.',
   'No readable evidence file was found.': '열 수 있는 증거 파일이 없습니다.',
+  [CASE_TITLE_LENGTH_MESSAGE]: `케이스 ID 접두어([ID])를 포함한 테스트 제목은 NFC 정규화 후 UTF-8 ${MAX_E2E_TITLE_BYTES}바이트 이하여야 합니다. 케이스 제목이나 ID를 줄이세요.`,
   'The raw report has no result for this case.': '원본 보고서에 이 케이스의 결과가 없습니다.',
   'One or more cases ended without a result or were interrupted.': '하나 이상의 케이스가 실행 결과 없이 끝났거나 중단되었습니다.',
   'The e2e blocked status conflicts with a failed case result.': 'e2e의 차단 상태와 케이스별 실패 상태가 일치하지 않습니다.',

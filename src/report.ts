@@ -1,6 +1,7 @@
 import { realpathSync } from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
+import { formatCaseTitle } from './case-title.ts';
 import { expectedChecks, type CompiledStepMap } from './compiler.ts';
 import { isReportSelectionValid, type RunSelection } from './case-selection.ts';
 import { localized, localizeProductMessage, type Locale } from './i18n.ts';
@@ -398,7 +399,7 @@ export function normalizeReport1(raw: unknown, context: ReportContext): QAReport
   const rawErrors = array(run.errors, 'run.errors').map(rawError);
   const sourceName = baseFileName(context.testFile);
   const selectedCases = scopedCases(context);
-  const knownTitles = new Map(selectedCases.map((testCase) => [`[${testCase.id}] ${testCase.title}`, testCase.id]));
+  const knownTitles = new Map(selectedCases.map((testCase) => [formatCaseTitle(testCase.id, testCase.title), testCase.id]));
   const mapped = new Map<string, { status: (typeof resultStatuses)[number]; attempts: QAAttempt[]; reason?: string }>();
 
   for (const value of rawResults) {
