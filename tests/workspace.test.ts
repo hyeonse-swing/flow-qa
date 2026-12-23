@@ -1,34 +1,68 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
-import { chmod, mkdir, mkdtemp, open, readdir, readlink, realpath, rename, rm, stat, symlink, unlink, writeFile, readFile } from 'node:fs/promises';
+import { chmod, link, lstat, mkdir, mkdtemp, open, readdir, readlink, realpath, rename, rm, stat, symlink, unlink, writeFile, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { fileURLToPath } from 'node:url';
 import type { Config } from '../src/schema.ts';
 import { initWorkspace, readConfig, readSuite, sha256, verifySuiteSource, withConfigLock, writeConfig } from '../src/workspace.ts';
 
-test('configuration lock is released by the OS after a writer exits', { skip: process.platform === 'win32' }, async () => {
+const windows = process.platform === 'win32';
+
+function startWriter(source: string): ChildProcess {
+  const moduleUrl = new URL('../src/workspace.ts', import.meta.url).href;
+  return spawn(process.execPath, ['--input-type=module', '-e',
+    `import { withConfigLock } from ${JSON.stringify(moduleUrl)};\n${source}`],
+  { stdio: ['ignore', 'ignore', 'inherit', 'ipc'] });
+}
+
+async function waitForWriter(child: ChildProcess, expected: string): Promise<void> {
+  const controller = new AbortController();
+  const options = { signal: controller.signal };
+  const timeout = setTimeout(() => controller.abort(new Error(`Writer did not report ${expected}.`)), 15_000);
+  try {
+    const [message] = await Promise.race([
+      once(child, 'message', options),
+      once(child, 'exit', options).then(([code, signal]) => {
+        throw new Error(`Writer exited before reporting ${expected} (code ${code}, signal ${signal}).`);
+      }),
+    ]);
+    assert.equal(message, expected);
+  } finally {
+    clearTimeout(timeout);
+    controller.abort();
+  }
+}
+
+async function stopWriter(child: ChildProcess): Promise<void> {
+  if (!child.pid || child.exitCode !== null || child.signalCode !== null) return;
+  const exited = once(child, 'exit');
+  child.kill('SIGKILL');
+  await exited;
+}
+
+async function makeFileSymlink(target: string, alias: string): Promise<boolean> {
+  try {
+    await symlink(target, alias, 'file');
+    return true;
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (windows && (code === 'EPERM' || code === 'EACCES')) return false;
+    throw error;
+  }
+}
+
+test('configuration lock is released by the OS after a writer exits', async () => {
   const workspace = await mkdtemp(join(tmpdir(), 'flow-qa-lock-exit-'));
   await initWorkspace(workspace);
-  const modulePath = fileURLToPath(new URL('../src/workspace.ts', import.meta.url));
-  const script = `import { withConfigLock } from ${JSON.stringify(modulePath)};
-    await withConfigLock(${JSON.stringify(workspace)}, async () => {
-      process.stdout.write('LOCKED\\n');
+  const child = startWriter(`await withConfigLock(${JSON.stringify(workspace)}, async () => {
+      process.send('locked');
       await new Promise(() => setInterval(() => {}, 1000));
-    });`;
-  const child = spawn(process.execPath, ['--input-type=module', '-e', script], { stdio: ['ignore', 'pipe', 'pipe'] });
+    });`);
   try {
-    await new Promise<void>((resolve, reject) => {
-      const timeout = setTimeout(() => reject(new Error('Child did not acquire the configuration lock.')), 5_000);
-      child.stdout.once('data', data => { clearTimeout(timeout); data.toString().includes('LOCKED') ? resolve() : reject(new Error('Unexpected child output.')); });
-      child.once('error', reject);
-      child.once('exit', () => reject(new Error('Child exited before acquiring the configuration lock.')));
-    });
-    const exit = once(child, 'exit');
-    child.kill('SIGKILL');
-    await exit;
+    await waitForWriter(child, 'locked');
+    await stopWriter(child);
     await withConfigLock(workspace, async () => {
       const settings = await readConfig(workspace);
       settings.retries = 2;
@@ -37,25 +71,32 @@ test('configuration lock is released by the OS after a writer exits', { skip: pr
     assert.equal((await readConfig(workspace)).retries, 2);
     const locks = (await readdir(join(workspace, '.flowqa'))).filter(name => name.startsWith('config-lock-'));
     assert.equal(locks.length, 1);
-    if (process.platform !== 'win32') assert.equal((await stat(join(workspace, '.flowqa', locks[0]!))).mode & 0o077, 0);
+    if (!windows) assert.equal((await stat(join(workspace, '.flowqa', locks[0]!))).mode & 0o077, 0);
   } finally {
-    if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+    await stopWriter(child);
     await rm(workspace, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 
-test('configuration aliases share the same lock for updates to one target file', { skip: process.platform === 'win32' }, async () => {
+test('configuration aliases share the same lock for updates to one target file', async () => {
   const root = await mkdtemp(join(tmpdir(), 'flow-qa-config-alias-'));
   const first = join(root, 'first');
   const second = join(root, 'second');
-  const shared = join(root, 'shared.json');
   try {
-    await initWorkspace(first);
-    await initWorkspace(second);
-    await rename(join(first, 'flowqa.config.json'), shared);
-    await unlink(join(second, 'flowqa.config.json'));
-    await symlink(shared, join(first, 'flowqa.config.json'));
-    await symlink(shared, join(second, 'flowqa.config.json'));
+    const shared = windows ? join(root, '공유 작업 공간') : root;
+    if (windows) {
+      await initWorkspace(shared);
+      await symlink(shared, first, 'junction');
+      await symlink(shared, second, 'junction');
+    } else {
+      const config = join(shared, 'shared.json');
+      await initWorkspace(first);
+      await initWorkspace(second);
+      await rename(join(first, 'flowqa.config.json'), config);
+      await unlink(join(second, 'flowqa.config.json'));
+      await symlink(config, join(first, 'flowqa.config.json'));
+      await symlink(config, join(second, 'flowqa.config.json'));
+    }
     await Promise.all([first, second].map(async (workspace, index) => withConfigLock(workspace, async () => {
       const settings = await readConfig(workspace);
       settings.targets[`alias${index}`] = { url: `https://alias${index}.example.com`, description: '' };
@@ -64,10 +105,11 @@ test('configuration aliases share the same lock for updates to one target file',
     })));
     const settings = await readConfig(first);
     assert.deepEqual(Object.keys(settings.targets).sort(), ['alias0', 'alias1', 'demo']);
+    assert.equal((await readdir(join(shared, '.flowqa'))).filter(name => name.startsWith('config-lock-')).length, 1);
   } finally { await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); }
 });
 
-test('another local writer cannot release the first writer’s SQLite lock', { skip: process.platform === 'win32' }, async () => {
+test('another local writer cannot release the first writer’s SQLite lock', async () => {
   const workspace = await mkdtemp(join(tmpdir(), 'flow-qa-lock-overlap-'));
   await initWorkspace(workspace);
   let releaseFirst!: () => void;
@@ -77,34 +119,31 @@ test('another local writer cannot release the first writer’s SQLite lock', { s
   const first = withConfigLock(workspace, async () => { firstEntered(); await holdFirst; });
   await enteredFirst;
   const second = withConfigLock(workspace, async () => {});
-  const modulePath = fileURLToPath(new URL('../src/workspace.ts', import.meta.url));
-  const script = `import { withConfigLock } from ${JSON.stringify(modulePath)};
-    process.stdout.write('STARTED\\n');
-    await withConfigLock(${JSON.stringify(workspace)}, async () => process.stdout.write('ENTERED\\n'));`;
-  const child = spawn(process.execPath, ['--input-type=module', '-e', script], { stdio: ['ignore', 'pipe', 'pipe'] });
-  let output = '';
-  child.stdout.on('data', chunk => { output += chunk.toString(); });
+  const child = startWriter(`process.send('started');
+    await withConfigLock(${JSON.stringify(workspace)}, async () => process.send('entered'));
+    process.disconnect();`);
+  let childEntered = false;
+  child.on('message', message => { if (message === 'entered') childEntered = true; });
   try {
-    await new Promise<void>((resolveStarted, reject) => {
-      const timeout = setTimeout(() => reject(new Error('Child did not start.')), 5_000);
-      child.stdout.on('data', () => { if (output.includes('STARTED')) { clearTimeout(timeout); resolveStarted(); } });
-      child.once('error', reject);
-    });
+    await waitForWriter(child, 'started');
     await new Promise(resolveDelay => setTimeout(resolveDelay, 250));
-    assert.equal(output.includes('ENTERED'), false);
+    assert.equal(childEntered, false);
+    assert.equal(child.exitCode, null);
+    assert.equal(child.signalCode, null);
     const exited = once(child, 'exit');
     releaseFirst();
-    await Promise.all([first, second, exited]);
-    assert.equal(output.includes('ENTERED'), true);
+    const [, , [code, signal]] = await Promise.all([first, second, exited]);
+    assert.equal(code, 0, `Writer exited with signal ${signal}.`);
+    assert.equal(childEntered, true);
   } finally {
     releaseFirst();
-    if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+    await stopWriter(child);
     await Promise.allSettled([first, second]);
     await rm(workspace, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 
-test('configuration lock refuses a symlink and leaves its destination untouched', { skip: process.platform === 'win32' }, async () => {
+test('configuration lock refuses a linked file and leaves its destination untouched', async (t) => {
   const workspace = await mkdtemp(join(tmpdir(), 'flow-qa-lock-path-'));
   try {
     await initWorkspace(workspace);
@@ -112,12 +151,16 @@ test('configuration lock refuses a symlink and leaves its destination untouched'
     await writeFile(target, 'keep this file');
     const config = await realpath(join(workspace, 'flowqa.config.json'));
     const lockFile = join(workspace, '.flowqa', `config-lock-${sha256(config)}.sqlite`);
-    await symlink(target, lockFile);
+    if (!await makeFileSymlink(target, lockFile)) {
+      t.diagnostic('Windows host denied file symlinks. Check lock-file rejection with a hard link.');
+      await link(target, lockFile);
+    }
     await assert.rejects(withConfigLock(workspace, async () => {}), /ELOOP|Invalid configuration lock file/);
     assert.equal(await readFile(target, 'utf8'), 'keep this file');
     await unlink(lockFile);
     await mkdir(lockFile);
-    await assert.rejects(withConfigLock(workspace, async () => {}), /EISDIR|Invalid configuration lock file/);
+    const invalidDirectory = windows ? /EISDIR|EPERM|EACCES|Invalid configuration lock file/ : /EISDIR|Invalid configuration lock file/;
+    await assert.rejects(withConfigLock(workspace, async () => {}), invalidDirectory);
   } finally { await rm(workspace, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); }
 });
 
@@ -175,23 +218,33 @@ test('config save replaces complete JSON and keeps private permissions', async (
   } finally { await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); }
 });
 
-test('config save follows existing relative and absolute symlinks', { skip: process.platform === 'win32' }, async (t) => {
+test('config save follows existing relative and absolute symlinks', async (t) => {
   for (const kind of ['relative', 'absolute'] as const) {
-    await t.test(kind, async () => {
+    await t.test(kind, async (t) => {
       const dir = await mkdtemp(join(tmpdir(), 'flow-qa-config-link-'));
       try {
-        const workspace = join(dir, 'workspace');
+        let workspace = join(dir, 'workspace');
         const targetDir = join(dir, 'target');
         await initWorkspace(workspace);
         await mkdir(targetDir);
-        const alias = join(workspace, 'flowqa.config.json');
-        const target = join(targetDir, 'actual-config.json');
+        let alias = join(workspace, 'flowqa.config.json');
+        let target = join(targetDir, 'actual-config.json');
         await rename(alias, target);
-        const link = kind === 'relative' ? '../target/actual-config.json' : target;
-        await symlink(link, alias);
+        const linkTarget = kind === 'relative' ? join('..', 'target', 'actual-config.json') : target;
+        if (!await makeFileSymlink(linkTarget, alias)) {
+          t.diagnostic('Windows host denied file symlinks. Check atomic save through a directory junction.');
+          const canonical = join(targetDir, 'flowqa.config.json');
+          await rename(target, canonical);
+          target = canonical;
+          workspace = join(dir, 'junction');
+          await symlink(targetDir, workspace, 'junction');
+          alias = workspace;
+        }
+        const initialLink = await readlink(alias);
+        if (!windows) assert.equal(initialLink, linkTarget);
         const next = { ...await readConfig(workspace), retries: 1 };
         await writeConfig(workspace, next);
-        assert.equal(await readlink(alias), link);
+        assert.equal(await readlink(alias), initialLink);
         assert.deepEqual(await readConfig(workspace), next);
         assert.equal(await readFile(target, 'utf8'), `${JSON.stringify(next, null, 2)}\n`);
         assert.deepEqual((await readdir(targetDir)).filter((name) => name.startsWith('.flowqa-config-')), []);
@@ -200,16 +253,24 @@ test('config save follows existing relative and absolute symlinks', { skip: proc
   }
 });
 
-test('config save leaves a dangling symlink intact', { skip: process.platform === 'win32' }, async () => {
+test('config save leaves a dangling link intact', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'flow-qa-config-link-'));
   try {
     await initWorkspace(dir);
     const config = await readConfig(dir);
     const alias = join(dir, 'flowqa.config.json');
     await unlink(alias);
-    await symlink('missing-config.json', alias);
+    if (!await makeFileSymlink('missing-config.json', alias)) {
+      t.diagnostic('Windows host denied file symlinks. Check a dangling directory junction at the configuration path.');
+      const destination = join(dir, 'missing-config');
+      await mkdir(destination);
+      await symlink(destination, alias, 'junction');
+      await rm(destination, { recursive: true });
+    }
+    const initialLink = await readlink(alias);
+    assert.equal((await lstat(alias)).isSymbolicLink(), true);
     await assert.rejects(writeConfig(dir, config), /symlink target does not exist/);
-    assert.equal(await readlink(alias), 'missing-config.json');
+    assert.equal(await readlink(alias), initialLink);
     assert.deepEqual((await readdir(dir)).filter((name) => name.startsWith('.flowqa-config-')), []);
   } finally { await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); }
 });

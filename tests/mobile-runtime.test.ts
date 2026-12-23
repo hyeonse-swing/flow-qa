@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import test from 'node:test';
+import { promisify } from 'node:util';
 import { acquireMobileDevice, checkMobileApp, checkMobileAppWith, mobileReadiness, type MobileDevice } from '../src/mobile-runtime.ts';
 import { targetSchema } from '../src/schema.ts';
 
@@ -45,25 +47,38 @@ test('Android app preflight classifies adb package responses across platforms', 
   assert.equal(await status('com.example.exit2'), 'unknown');
 });
 
-test('Android app preflight recognizes adb package absence without hiding command failures', { skip: process.platform === 'win32' }, async () => {
+test('Android app preflight recognizes adb package absence without hiding command failures', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'flow-qa-adb-'));
   const originalPath = process.env.PATH;
+  const windows = process.platform === 'win32';
   const adb = join(directory, 'adb');
-  writeFileSync(adb, `#!/bin/sh
-case "$*" in
-  *com.example.installed*) printf 'package:/data/app/installed.apk\\n' ;;
-  *com.example.missing*) exit 1 ;;
-  *com.example.empty*) exit 0 ;;
-  *com.example.error*) printf 'device offline\\n' >&2; exit 1 ;;
-  *com.example.exit2*) exit 2 ;;
-esac
-`);
-  chmodSync(adb, 0o755);
-  process.env.PATH = `${directory}:${originalPath ?? ''}`;
+  const run = promisify(execFile);
+  let check = checkMobileApp;
   try {
+    writeFileSync(adb, `#!/usr/bin/env node
+const [flag, device, shell, manager, operation, bundleId, ...extra] = process.argv.slice(2);
+if (flag !== '-s' || device !== 'emulator-5580' || shell !== 'shell' || manager !== 'pm' || operation !== 'path' || extra.length)
+  process.exit(3);
+if (bundleId === 'com.example.installed') console.log('package:/data/app/installed.apk');
+else if (bundleId === 'com.example.error') {
+  console.error('device offline');
+  process.exitCode = 1;
+} else if (bundleId === 'com.example.missing') process.exitCode = 1;
+else if (bundleId !== 'com.example.empty') process.exitCode = 2;
+`);
+    if (windows) {
+      // Start a real child process without requiring an installed Android SDK or a shell shim.
+      check = (target, device) => checkMobileAppWith(target, device, (file, args, options) => {
+        assert.equal(file, 'adb');
+        return run(process.execPath, [adb, ...args], options);
+      });
+    } else {
+      chmodSync(adb, 0o755);
+      process.env.PATH = [directory, originalPath].filter(Boolean).join(delimiter);
+    }
     const android = targetSchema.parse({ kind: 'mobile', platform: 'android', bundleId: 'com.example.missing', device: 'emulator-5580' });
     if (android.kind !== 'mobile') throw new Error('Expected Android target.');
-    const status = (bundleId: string) => checkMobileApp({ ...android, bundleId }, 'emulator-5580');
+    const status = (bundleId: string) => check({ ...android, bundleId }, 'emulator-5580');
     assert.equal(await status('com.example.installed'), 'installed');
     assert.equal(await status('com.example.missing'), 'missing');
     assert.equal(await status('com.example.empty'), 'missing');

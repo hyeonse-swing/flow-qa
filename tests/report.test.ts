@@ -139,7 +139,7 @@ test('normalization handles Windows drive-letter test paths and e2e unknown-sour
     ] }],
   };
   const { stepMap } = compileSuiteWithStepMap(repeatedSuite);
-  const winTestFile = 'C:\\Users\\runner\\AppData\\Local\\Temp\\flowqa-run\\suite.e2e.ts';
+  const winTestFile = 'C:\\QA-Fixtures\\Flow-Run\\suite.e2e.ts';
   const baseContext: ReportContext = {
     ...context(root),
     runId: '0192f3a0-0000-7000-8000-000000000010',
@@ -155,10 +155,10 @@ test('normalization handles Windows drive-letter test paths and e2e unknown-sour
     ...attempt(0, 'passed'),
     steps: [
       { api: 'app.open', label: '/', status: 'passed', source: { file: winTestFile, line: loc.setupLines[0]!, column: 3 } },
-      { api: 'expect.toHaveText', label: 's', status: 'passed', source: { file: 'c:/users/runner/appdata/local/temp/flowqa-run/suite.e2e.ts', line: loc.stepLines[0]![0]!, column: 3 } },
-      { api: 'app.open', label: '/after', status: 'passed', source: { file: 'file:///C:/Users/runner/AppData/Local/Temp/flowqa-run/suite.e2e.ts', line: loc.stepLines[1]![0]!, column: 3 } },
+      { api: 'expect.toHaveText', label: 's', status: 'passed', source: { file: 'c:/qa-fixtures/flow-run/suite.e2e.ts', line: loc.stepLines[0]![0]!, column: 3 } },
+      { api: 'app.open', label: '/after', status: 'passed', source: { file: 'file:///C:/QA-Fixtures/Flow-Run/suite.e2e.ts', line: loc.stepLines[1]![0]!, column: 3 } },
       { api: 'expect.toHaveText', label: 's', status: 'passed', source: { file: 'suite.e2e.ts', line: loc.stepLines[2]![0]!, column: 3 } },
-      { api: 'expect.toBeVisible', label: 's', status: 'passed', source: { file: 'C:\\Users\\other\\suite.e2e.ts', line: loc.stepLines[3]![0]!, column: 3 } },
+      { api: 'expect.toBeVisible', label: 's', status: 'passed', source: { file: 'C:\\QA-Fixtures\\Other-Run\\suite.e2e.ts', line: loc.stepLines[3]![0]!, column: 3 } },
     ],
   }])], 'passed'), baseContext);
   assert.equal(driveReport.cases[0]!.attempts[0]!.steps[0]!.sourceSetup, true);
