@@ -119,7 +119,7 @@ test('reruns uses recorded chronology, keeps undated children, and prints reusab
       `passed\t.flowqa/runs/${ids.newer}`,
       `failed\t.flowqa/runs/${ids.older}`,
     ]);
-    assert.match((await qa('report', `.flowqa/runs/${ids.newer}`)).stdout, /Saved report/);
+    assert.match((await qa('report', `.flowqa/runs/${ids.newer}`, '--private')).stdout, /Saved report/);
     assert.match((await qa('compare', `.flowqa/runs/${ids.older}`, `.flowqa/runs/${ids.newer}`)).stdout, /Comparing the same suite/);
     assert.equal((await qa('reruns', `.flowqa/runs/${ids.parent}`, '--lang', 'ko')).stdout.trim().split('\n').length, 2);
     const olderPath = join(runPath(ids.older), 'qa-report.json');
@@ -254,12 +254,13 @@ test('CLI connect canonicalizes new roots but retains old root spelling on re-re
 test('saved report renders normalized results in both languages and preserves older Markdown', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'flow-qa-saved-report-'));
   const run = join(dir, 'run');
-  const qa = (lang: string) => exec(process.execPath, [bin, 'report', run, '--lang', lang]);
+  const qa = (lang: string, ...flags: string[]) => exec(process.execPath, [bin, 'report', run, '--lang', lang, ...flags]);
   try {
     await mkdir(run);
     const saved = '# Older saved report\n\n## Possible causes\n';
     await writeFile(join(run, 'qa-report.md'), saved);
-    assert.equal((await qa('en')).stdout.trim(), saved.trim(), 'Markdown-only archive remains readable');
+    assert.match((await qa('en')).stdout, /no shareable summary/);
+    assert.equal((await qa('en', '--private')).stdout.trim(), saved.trim(), 'Markdown-only archive remains readable');
     const at = '2026-11-18T00:00:00.000Z';
     const suite: Suite = { schemaVersion: 'flow-qa/suite-1', id: 'suite', title: 'Suite', requirements: [{ id: 'R1', text: 'Visible' }],
       cases: [{ id: 'A', title: 'Healthy', requirementIds: ['R1'], preconditions: [], questions: [], steps: [{ type: 'assertUrl', expected: 'https://example.test/' }] }] };
@@ -278,10 +279,13 @@ test('saved report renders normalized results in both languages and preserves ol
       assert.match(output, new RegExp(heading!));
       assert.doesNotMatch(output, /Possible causes|가능한 원인|Older saved report/);
     }
+    await writeFile(join(run, 'qa-report.json'), JSON.stringify({ ...report, cases: [{ ...report.cases[0], title: 'qa-identity@example.test' }] }));
+    assert.doesNotMatch((await qa('en')).stdout, /identity@|example\.test/);
+    assert.match((await qa('en', '--private')).stdout, /identity@/);
     await writeFile(join(run, 'qa-report.json'), '{malformed');
-    assert.equal((await qa('en')).stdout.trim(), saved.trim());
+    assert.equal((await qa('en', '--private')).stdout.trim(), saved.trim());
     await writeFile(join(run, 'qa-report.json'), JSON.stringify({ schemaVersion: 'flow-qa/report-1', status: 'passed' }));
-    assert.equal((await qa('ko')).stdout.trim(), saved.trim());
+    assert.equal((await qa('ko', '--private')).stdout.trim(), saved.trim());
     for (const invalid of [
       { ...report, suiteHash: undefined }, { ...report, suiteHash: 'bad' },
       { ...report, status: 'passed', errors: ['Runtime failed'] },
@@ -291,7 +295,7 @@ test('saved report renders normalized results in both languages and preserves ol
       { ...report, selection: { caseIds: ['A'], totalCases: 2, ignored: true } },
     ]) {
       await writeFile(join(run, 'qa-report.json'), JSON.stringify(invalid));
-      assert.equal((await qa('en')).stdout.trim(), saved.trim());
+      assert.equal((await qa('en', '--private')).stdout.trim(), saved.trim());
     }
   } finally { await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); }
 });

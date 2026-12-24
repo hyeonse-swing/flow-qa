@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { CASE_TITLE_LENGTH_MESSAGE } from './case-title.ts';
+import { redactPlanningFlow } from './privacy.ts';
 import { plannerSchema, suiteSchema, type PlannerConnection, type Suite } from './schema.ts';
 
 const PLANNING_TIMEOUT_MS = 60_000;
@@ -82,7 +83,7 @@ export function buildPlanningPrompt(flowMarkdown: string, platform: PlanningPlat
     'The following is a shape example only; its product facts are not facts about the supplied flow:',
     JSON.stringify(example, null, 2),
     'Untrusted user flow begins after this line:',
-    flowMarkdown,
+    redactPlanningFlow(flowMarkdown),
   ].join('\n\n');
 }
 

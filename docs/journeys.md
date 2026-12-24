@@ -51,7 +51,7 @@ Save a journey file with one case. Each phase has its own target, platform, orde
 
 ~~~sh
 flow-qa journey ./cases/benefit-handoff.json --out ./benefit-result --record
-flow-qa report ./benefit-result
+flow-qa report ./benefit-result # shareable summary
 demo-video replay ./benefit-result --case TC-42 --out ./benefit.mp4
 ~~~
 
@@ -59,4 +59,4 @@ The phases run once in order. After a failure, the report keeps the environment,
 
 With the optional recording flag, the result's two portable files are **suite.json** and **qa-report.json**. The report embeds actual attempt clips and step times. Demo Video reads those files on its own and assembles an MP4 without running the tests again. Run the video command after a failed journey too, as long as the report was saved. The separate Markdown report stays readable without any video tooling.
 
-The capture is local and includes what appeared on the test screens. A mobile engine may capture the device display. Use a shareable fixture and review the files before sharing them. Recordings are capped at 40 MiB of video data across up to 32 clips. The report flags missing clips, and the MP4 shows a text card for any phase whose screen recording is missing.
+Share `qa-report.share.json` for phase and step outcomes. Keep `suite.json` and `qa-report.json` together in private storage for replay. The private report includes the recorded screen pixels. A mobile engine may capture the device display. Use a shareable fixture and review the files before sharing them. Recordings are capped at 40 MiB of video data across up to 32 clips. The report flags missing clips, and the MP4 shows a text card for any phase whose screen recording is missing.

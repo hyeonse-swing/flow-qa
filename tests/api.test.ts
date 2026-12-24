@@ -225,11 +225,13 @@ registerHooks({ resolve(specifier, context, nextResolve) {
     }));
     await exec(process.execPath, ['--import', hookUrl, bin, 'model', 'agent', '--url', 'http://127.0.0.1:11434/v1', '--model', 'demo-model', '--workspace', dir]);
     await assert.rejects(
-      exec(process.execPath, ['--import', hookUrl, bin, 'run', 'cases/ai-optional.json', '--target', 'demo', '--workspace', dir, '--lang', 'en']),
+      exec(process.execPath, ['--import', hookUrl, bin, 'run', 'cases/ai-optional.json', '--target', 'demo', '--workspace', dir, '--lang', 'en'], { env: { ...process.env, FLOWQA_ALLOW_AGENT_PAGE_DATA: '1' } }),
       (error: unknown) => {
         const err = error as { code: number; stdout: string; stderr: string };
         assert.equal(err.code, 1);
         assert.match(err.stdout, /Run result: blocked/);
+        assert.match(err.stdout, /^Shareable report: .*qa-report\.share\.json$/m);
+        assert.match(err.stdout, /^Raw result: .*qa-report\.json$/m);
         assert.match(err.stderr, /npm install ai @ai-sdk\/openai-compatible/);
         assert.doesNotMatch(err.stderr, /ERR_MODULE_NOT_FOUND/);
         return true;
@@ -262,7 +264,7 @@ const agentConfig = {
   agent: { baseURL: 'http://127.0.0.1:11434/v1', model: 'demo-model' },
   timeoutMs: 5000, retries: 0,
 };
-const agentResult = await runSuite({ workspace, suite: agentSuite, config: agentConfig, targetName: 'web' });
+const agentResult = await runSuite({ workspace, suite: agentSuite, config: agentConfig, targetName: 'web', allowAgentPageData: true });
 const webSuite = {
   schemaVersion: 'flow-qa/suite-1', id: 'web-suite', title: 'Web',
   requirements: [{ id: 'R1', text: 'Open' }],

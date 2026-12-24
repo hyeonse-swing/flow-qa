@@ -260,7 +260,9 @@ registerHooks({ resolve(specifier, context, nextResolve) {
   const fullDownload = page.waitForEvent('download');
   await page.locator('#report-json').click();
   const downloadedReport = JSON.parse(await readFile(await (await fullDownload).path(), 'utf8'));
-  assert.deepEqual(downloadedReport.cases, failedFixture.cases);
+  assert.equal(downloadedReport.schemaVersion, 'flow-qa/share-1');
+  assert.deepEqual(downloadedReport.cases.map(({ id, status }) => ({ id, status })), failedFixture.cases.map(({ id, status }) => ({ id, status })));
+  assert.doesNotMatch(JSON.stringify(downloadedReport), /127\.0\.0\.1|title|expected|artifacts/);
   await page.locator('#report-case-reset').click();
   assert.equal(await page.locator('#report-content .case-report').count(), 3);
   assert.equal(await page.locator('#report-case-sort').inputValue(), 'recorded');

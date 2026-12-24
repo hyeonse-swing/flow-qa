@@ -6,6 +6,7 @@ import { z } from 'zod';
 import { ownedDirectory, runSuite, type RunSuiteResult } from './engine.ts';
 import { localized, localizeProductMessage, type Locale } from './i18n.ts';
 import { maxJourneyClips, maxJourneyVideoBytes, readJourneyMedia, type JourneyClip } from './journey-media.ts';
+import { sharedReport } from './privacy.ts';
 import type { QAAttempt, QAStatus } from './report.ts';
 import { idSchema, stepSchema, suiteSchema, type Config, type Step } from './schema.ts';
 import { targetKind } from './targets.ts';
@@ -115,6 +116,13 @@ function markdown(report: JourneyReport, journey: Journey, locale: Locale): stri
   return lines.join('\n');
 }
 
+async function journeyRoot(workspace: string): Promise<string> {
+  const root = await ownedDirectory(await ownedDirectory(workspace, '.flowqa'), 'journeys');
+  try { await writeFile(join(root, '.gitignore'), '*\n', { flag: 'wx', mode: 0o600 }); }
+  catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; }
+  return root;
+}
+
 export async function runJourney(input: unknown, options: {
   workspace: string; config: Config; out?: string; record: boolean; locale: Locale; signal: AbortSignal;
 }, runPhase: typeof runSuite = runSuite): Promise<{ runDir: string; report: JourneyReport }> {
@@ -135,8 +143,7 @@ export async function runJourney(input: unknown, options: {
 
   const runId = randomUUID();
   const workspace = await realpath(options.workspace);
-  const runDir = options.out !== undefined ? resolve(workspace, options.out)
-    : join(await ownedDirectory(await ownedDirectory(workspace, '.flowqa'), 'journeys'), runId);
+  const runDir = options.out !== undefined ? resolve(workspace, options.out) : join(await journeyRoot(workspace), runId);
   await mkdir(runDir, { mode: 0o700 });
   const snapshot = JSON.stringify(journey, null, 2) + '\n';
   await writeFile(join(runDir, 'suite.json'), snapshot, { flag: 'wx', mode: 0o600 });
@@ -190,6 +197,7 @@ export async function runJourney(input: unknown, options: {
     }
     report.finishedAt = new Date().toISOString();
     await writeFile(join(runDir, 'qa-report.json'), JSON.stringify(report, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
+    await writeFile(join(runDir, 'qa-report.share.json'), JSON.stringify(sharedReport(report), null, 2) + '\n', { flag: 'wx', mode: 0o600 });
     await writeFile(join(runDir, 'qa-report.md'), markdown(report, journey, options.locale), { flag: 'wx', mode: 0o600 });
     return { runDir, report };
   } finally { await rm(scratch, { recursive: true, force: true }); }

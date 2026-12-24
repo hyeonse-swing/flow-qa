@@ -135,7 +135,7 @@ function safeInline(value: string, locale: Locale): string {
     .replace(/([\\`*_{}\[\]()#+.!|~:])/g, '\\$1');
 }
 
-export function renderComparisonMarkdown(comparison: RunComparison, locale: Locale = 'en'): string {
+export function renderComparisonMarkdown(comparison: RunComparison, locale: Locale = 'en', includeDetails = true): string {
   const label = (english: string, korean: string) => localized(locale, english, korean);
   const safe = (value: string) => safeInline(value, locale);
   const run = (name: string, item: ComparisonRun) => [
@@ -143,10 +143,8 @@ export function renderComparisonMarkdown(comparison: RunComparison, locale: Loca
     '',
     `- ${label('Run ID', '실행 ID')}: ${safe(item.runId)}`,
     `- ${label('Suite ID', '케이스 모음 ID')}: ${safe(item.suiteId)}`,
-    `- ${label('Suite hash', '케이스 모음 해시')}: ${safe(item.suiteHash)}`,
-    `- ${label('Target', '대상')}: ${safe(item.target.name)} ${item.target.kind === 'mobile'
-      ? safe(targetLabel(item.target))
-      : label('(URL available in the local JSON comparison)', '(주소는 로컬 JSON 비교 결과에서 확인)')}`,
+    ...(includeDetails ? [`- ${label('Suite hash', '케이스 모음 해시')}: ${safe(item.suiteHash)}`] : []),
+    `- ${label('Target', '대상')}: ${safe(item.target.name)}${includeDetails && item.target.kind === 'mobile' ? ' ' + safe(targetLabel(item.target)) : ''}`,
     `- ${label('Started', '시작')}: ${safe(item.startedAt)}`,
     `- ${label('Finished', '종료')}: ${safe(item.finishedAt)}`,
     `- ${label('Status', '상태')}: ${safe(item.status)}`,
@@ -199,9 +197,11 @@ export function renderComparisonMarkdown(comparison: RunComparison, locale: Loca
     lines.push(`### ${safe(item.id)} — ${item.category}`, '');
     for (const [name, entry] of [[label('Baseline', '기준 실행'), item.baseline], [label('Current', '현재 실행'), item.current]] as const) {
       if (!entry) { lines.push(`- ${name}: ${label('Absent', '없음')}`); continue; }
-      lines.push(`- ${name}: ${safe(entry.status)} · ${safe(entry.title)}`);
-      lines.push(`  - ${label('Expected', '기대 결과')}: ${entry.expected.length ? entry.expected.map(safe).join('; ') : label('None', '없음')}`);
-      if (entry.reason !== undefined) lines.push(`  - ${label('Reason', '실행 상태 근거')}: ${safe(entry.reason)}`);
+      lines.push(`- ${name}: ${safe(entry.status)}${includeDetails ? ' · ' + safe(entry.title) : ''}`);
+      if (includeDetails) {
+        lines.push(`  - ${label('Expected', '기대 결과')}: ${entry.expected.length ? entry.expected.map(safe).join('; ') : label('None', '없음')}`);
+        if (entry.reason !== undefined) lines.push(`  - ${label('Reason', '실행 상태 근거')}: ${safe(entry.reason)}`);
+      }
     }
     const steps = item.stepComparison;
     for (const [name, attempt] of [[label('Baseline attempt', '기준 시도'), steps.baselineAttempt],

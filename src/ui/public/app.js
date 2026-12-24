@@ -615,14 +615,14 @@
     }
     comparisonControls();
   }
-  async function downloadComparisonMarkdown() {
+  async function downloadSharedComparison(format) {
     if (!app.comparison || !comparisonValid()) return;
     const { baseline, current } = comparisonPair(); const locale = i18n.locale(); const request = app.comparisonRequest;
     try {
-      const result = await api(`/api/comparison?baseline=${encodeURIComponent(baseline)}&current=${encodeURIComponent(current)}`);
+      const result = await api(`/api/comparison?baseline=${encodeURIComponent(baseline)}&current=${encodeURIComponent(current)}&view=share`);
       if (request !== app.comparisonRequest || locale !== i18n.locale() || baseline !== $('compare-baseline').value || current !== $('compare-current').value || !app.comparison) return;
-      app.comparisonMarkdown = result.markdown;
-      download(`${baseline}-to-${current}.md`, result.markdown, 'text/markdown');
+      if (format === 'md') download(`${baseline}-to-${current}.share.md`, result.markdown, 'text/markdown');
+      else download(`${baseline}-to-${current}.share.json`, JSON.stringify(result.comparison, null, 2), 'application/json');
     } catch (error) { if (request === app.comparisonRequest && locale === i18n.locale()) comparisonStatus('comparison.error', { message: error instanceof Error ? error.message : String(error) }, true); }
   }
   function renderActive() {
@@ -818,14 +818,14 @@
     noticeKey(sameTarget ? 'app.rerunPrepared' : 'app.rerunPreparedTarget', app.rerunOrigin);
     view('scenario');
   }); }
-  async function downloadReportMarkdown() {
+  async function downloadSharedReport(format) {
     const runId = app.selectedRun; const locale = i18n.locale();
     if (!runId || !app.report) return;
     try {
-      const result = await api(`/api/report?runId=${encodeURIComponent(runId)}`);
+      const result = await api(`/api/report?runId=${encodeURIComponent(runId)}&view=share`);
       if (runId !== app.selectedRun || locale !== i18n.locale()) return;
-      app.reportMarkdown = result.markdown;
-      download(`${runId}.md`, result.markdown, 'text/markdown');
+      if (format === 'md') download(`${runId}.share.md`, result.markdown, 'text/markdown');
+      else download(`${runId}.share.json`, JSON.stringify(result.report, null, 2), 'application/json');
     } catch (error) { if (runId === app.selectedRun && locale === i18n.locale()) showError(error); }
   }
   function downloadVisibleReportCaseIds() {
@@ -1054,8 +1054,8 @@
       clearComparison(); renderHistory();
     });
     $('comparison-filter').addEventListener('change', renderComparison);
-    $('comparison-md').addEventListener('click', downloadComparisonMarkdown);
-    $('comparison-json').addEventListener('click', () => { if (app.comparison && comparisonValid()) { const { baseline, current } = comparisonPair(); download(`${baseline}-to-${current}.json`, JSON.stringify(app.comparison, null, 2), 'application/json'); } });
+    $('comparison-md').addEventListener('click', () => downloadSharedComparison('md'));
+    $('comparison-json').addEventListener('click', () => downloadSharedComparison('json'));
     $('compare-open-baseline').addEventListener('click', () => { if (app.comparison && comparisonValid()) loadReport(app.comparison.baseline.runId); });
     $('compare-open-current').addEventListener('click', () => { if (app.comparison && comparisonValid()) loadReport(app.comparison.current.runId); });
     $('nav-toggle').addEventListener('click', () => { const open = $('sidebar').classList.toggle('nav-open'); $('nav-toggle').setAttribute('aria-expanded', String(open)); });
@@ -1086,8 +1086,8 @@
     $('suite-download').addEventListener('click', downloadSavedCases);
     $('flow-download').addEventListener('click', () => { if (canDownloadSourceMarkdown()) download(sourceFileName(app.draft.source), app.sourceFlow, 'text/markdown'); });
     $('script-download').addEventListener('click', () => { if (app.draft && !app.dirty && !app.stale) download(`${app.draft.id || 'flow-qa'}.test.mjs`, app.script, 'text/javascript'); });
-    $('report-md').addEventListener('click', downloadReportMarkdown);
-    $('report-json').addEventListener('click', () => { if (app.report) download(`${app.selectedRun}.json`, JSON.stringify(app.report, null, 2), 'application/json'); });
+    $('report-md').addEventListener('click', () => downloadSharedReport('md'));
+    $('report-json').addEventListener('click', () => downloadSharedReport('json'));
     $('report-case-ids-download').addEventListener('click', downloadVisibleReportCaseIds);
     $('report-rerun').addEventListener('click', prepareFailedCases);
     $('report-case-search').addEventListener('input', (event) => { app.reportFilter.search = event.currentTarget.value; renderReportCases(); });
