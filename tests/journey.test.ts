@@ -192,7 +192,7 @@ test('a timeout in the middle segment stops remaining phases and saves a valid r
     const recordedCalls: string[] = [];
     const clipBody = Buffer.from('phase-1-webm');
     const clipHash = createHash('sha256').update(clipBody).digest('hex');
-    const { report: engineTimeoutReport } = await runJourney(input, {
+    const { runDir: recordedRunDir, report: engineTimeoutReport } = await runJourney(input, {
       workspace, config, out: 'engine-timeout', locale: 'en', record: true, signal: new AbortController().signal,
     }, async options => {
       recordedCalls.push(options.targetName);
@@ -217,6 +217,12 @@ test('a timeout in the middle segment stops remaining phases and saves a valid r
     assert.deepEqual(recordedCalls, ['admin', 'app']);
     assert.equal(engineTimeoutReport.status, 'error');
     assert.equal(engineTimeoutReport.phases[0]?.clips.length, 1);
+    const privateReport = await readFile(join(recordedRunDir, 'qa-report.json'), 'utf8');
+    const shared = await readFile(join(recordedRunDir, 'qa-report.share.json'), 'utf8');
+    assert.ok(privateReport.includes(clipBody.toString('base64')));
+    assert.ok(!shared.includes(clipBody.toString('base64')));
+    assert.doesNotMatch(shared, /clip|warning|title|ORDER-9/);
+    assert.deepEqual(JSON.parse(shared).phases.map((phase: { status: string }) => phase.status), engineTimeoutReport.phases.map(phase => phase.status));
     assert.equal(engineTimeoutReport.phases[1]?.status, 'error');
     assert.match(engineTimeoutReport.phases[1]?.error ?? '', /exceeded its overall time limit/);
     assert.match(engineTimeoutReport.phases[1]?.warnings[0] ?? '', /did not start a recording/);
@@ -295,8 +301,10 @@ test('journey reports work with CLI report, fail cleanly on rerun/reruns, and do
 
     // CLI report displays both default and --out journey reports cleanly.
     const failedReportOutput = (await qa('report', `.flowqa/journeys/${report.runId}`)).stdout;
-    assert.match(failedReportOutput, /# Benefit handoff/);
-    assert.match(failedReportOutput, /Accept in app · app — failed/);
+    assert.match(failedReportOutput, /# QA results/);
+    assert.match(failedReportOutput, /app · failed/);
+    assert.doesNotMatch(failedReportOutput, /Benefit handoff|Accept in app/);
+    assert.match((await qa('report', `.flowqa/journeys/${report.runId}`, '--private')).stdout, /Accept in app · app — failed/);
     const passedReportOutput = (await qa('report', 'benefit-result')).stdout;
     assert.match(passedReportOutput, /Result: passed/);
     assert.ok(defaultJourneyDir.endsWith(report.runId));

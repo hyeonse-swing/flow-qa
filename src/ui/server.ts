@@ -13,6 +13,7 @@ import { localeFromAcceptLanguage, localizeProductMessage, type Locale } from '.
 import { EvidenceError, readEvidence } from './evidence.ts';
 import { buildPlanningPrompt, planFlow, PlannerError } from '../planner.ts';
 import { MAX_SAVED_REPORT_BYTES, RUN_ID, parseArchivedReportEnvelope, renderSavedMarkdown, type QAReport } from '../report.ts';
+import { redactPlanningFlow, renderSharedReport, sharedComparison, sharedReport } from '../privacy.ts';
 import { prepareRerunSelection } from '../rerun.ts';
 import { isSavedCaseFile, savedCaseFilePath, savedCaseFiles } from '../saved-suites.ts';
 import { compareReports, ComparisonError, renderComparisonMarkdown } from '../run-comparison.ts';
@@ -543,6 +544,11 @@ export async function startUIServer(options: UIServerOptions): Promise<UIServerH
       if (url.pathname === '/api/report') {
         const runId = url.searchParams.get('runId');
         if (!runId) invalid('A run ID is required.');
+        if (url.searchParams.get('view') === 'share') {
+          const summary = sharedReport((await report(runId, false)).report);
+          sendJSON(response, 200, { report: summary, markdown: renderSharedReport(summary, locale) });
+          return;
+        }
         const saved = await report(runId, true, locale);
         let parentRun: RunSummary | null = null;
         if (saved.report.parentRunId) {
@@ -570,7 +576,9 @@ export async function startUIServer(options: UIServerOptions): Promise<UIServerH
           if (error instanceof ComparisonError) throw new HTTPError(error.status, error.message);
           throw error;
         }
-        sendJSON(response, 200, { comparison, markdown: renderComparisonMarkdown(comparison, locale) }); return;
+        const share = url.searchParams.get('view') === 'share';
+        if (share) comparison = sharedComparison(comparison);
+        sendJSON(response, 200, { comparison, markdown: renderComparisonMarkdown(comparison, locale, !share) }); return;
       }
       if (url.pathname === '/api/artifact') {
         const runId = url.searchParams.get('runId');
@@ -653,7 +661,7 @@ export async function startUIServer(options: UIServerOptions): Promise<UIServerH
         timeout.unref();
         try {
           const result = await Promise.race([
-            Promise.resolve().then(() => plan(flow, settings.planner!, { signal: abort.signal, platform })),
+            Promise.resolve().then(() => plan(redactPlanningFlow(flow), settings.planner!, { signal: abort.signal, platform })),
             aborted,
           ]);
           if (abort.signal.aborted) throw new HTTPError(timedOut ? 504 : 409, 'Planning was cancelled.', { category: timedOut ? 'timeout' : 'cancelled' });

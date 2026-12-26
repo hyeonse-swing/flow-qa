@@ -27,13 +27,14 @@ Usage: flow-qa <command> [arguments] [options]
                                       Generate target-aware e2e code (without --target: target-neutral)
   run <cases.json> --target <name>     Run against a registered target and save a QA report
       [--case <id> ...]               Run only the selected case IDs (repeat --case for more)
+      [--failure-screenshots]        Save private screenshots for a reviewed test surface
   journey <suite.json> [--record] [--out directory]
                                       Run one case across multiple registered targets
   agent-handoff <cases.json> --target <name> [--case <id> ...] [--out directory]
                                       Prepare an unrun bundle for an external browser agent
   agent-review <handoff-dir> <result.json>
                                       Check agent-supplied findings and evidence references
-  report <run-directory>              View a saved QA report
+  report <run-directory> [--private]  View a shareable QA summary or private report
   rerun <run-directory> [--dry-run]   Rerun failed/error cases from a saved report
   reruns <run-directory>              List runs prepared from a saved report
   compare <run-a> <run-b>              Compare case results and authored steps
@@ -62,13 +63,14 @@ Local example: flow-qa ui --demo
                                       대상별 e2e 코드 생성 (--target 생략 시 대상 중립)
   run <cases.json> --target <name>     연결한 대상에서 실행하고 QA 리포트 저장
       [--case <id> ...]               선택한 케이스만 실행 (--case를 반복해 여러 개 선택)
+      [--failure-screenshots]        검토한 테스트 화면의 비공개 스크린샷 저장
   journey <suite.json> [--record] [--out directory]
                                       여러 등록 대상을 오가며 케이스 하나 실행
   agent-handoff <cases.json> --target <name> [--case <id> ...] [--out directory]
                                       외부 브라우저 에이전트에 전달할 미실행 묶음 준비
   agent-review <handoff-dir> <result.json>
                                       에이전트 관찰 결과와 증거 파일 참조 검사
-  report <run-directory>              저장된 QA 리포트 보기
+  report <run-directory> [--private]  공유용 QA 요약 또는 비공개 리포트 보기
   rerun <run-directory> [--dry-run]   저장된 실행의 실패·오류 케이스 재실행
   reruns <run-directory>              저장된 리포트에서 시작한 재실행 찾기
   compare <run-a> <run-b>             케이스 결과와 원본 단계 비교
@@ -250,8 +252,8 @@ async function executeRun(options: Omit<RunSuiteOptions, 'signal'>, locale: Loca
       `${rerun ? 'Selected rerun' : 'Selected run'}: ${report.selection.caseIds.length}/${report.selection.totalCases} cases; the full suite was not evaluated.`,
       `${rerun ? '선택 재실행' : '선택 실행'}: ${report.selection.totalCases}개 중 ${report.selection.caseIds.length}개. 전체 케이스를 검증한 결과가 아닙니다.`));
     console.log(localized(locale,
-      `Run result: ${report.status}\nQA report: ${resolve(runDir, 'qa-report.md')}\nRaw result: ${resolve(runDir, 'qa-report.json')}`,
-      `실행 결과: ${report.status}\nQA 리포트: ${resolve(runDir, 'qa-report.md')}\n원본 결과: ${resolve(runDir, 'qa-report.json')}`));
+      `Run result: ${report.status}\nShareable report: ${resolve(runDir, 'qa-report.share.json')}\nRaw result: ${resolve(runDir, 'qa-report.json')}`,
+      `실행 결과: ${report.status}\n공유용 리포트: ${resolve(runDir, 'qa-report.share.json')}\n원본 결과: ${resolve(runDir, 'qa-report.json')}`));
     if (report.status === 'blocked') {
       const optionalReason = report.cases.map((item) => item.reason).find(isOptionalDependencyMessage);
       if (optionalReason) console.error(`Flow QA: ${safeText(localizeProductMessage(optionalReason, locale))}`);
@@ -267,6 +269,7 @@ export async function main(args: string[]): Promise<void> {
       workspace: { type: 'string' }, url: { type: 'string' }, model: { type: 'string' },
       'key-env': { type: 'string' }, out: { type: 'string' }, target: { type: 'string' },
       case: { type: 'string', multiple: true }, record: { type: 'boolean' },
+      private: { type: 'boolean' }, 'failure-screenshots': { type: 'boolean' },
       platform: { type: 'string' }, 'bundle-id': { type: 'string' }, device: { type: 'string' },
       'prompt-only': { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
       version: { type: 'boolean', short: 'v' },
@@ -288,7 +291,8 @@ export async function main(args: string[]): Promise<void> {
       throw new Error(localized(locale, 'Platform and device options are only supported by connect and plan. See --help.', '플랫폼·기기 옵션은 connect와 plan에서만 사용할 수 있습니다. --help를 참고하세요.'));
     }
     if (values['dry-run'] && command !== 'rerun' || values.case !== undefined && command !== 'run' && command !== 'agent-handoff' || values.demo && command !== 'ui' || values.port && command !== 'ui' ||
-      values.record && command !== 'journey' ||
+      values.record && command !== 'journey' || values.private && command !== 'report' ||
+      values['failure-screenshots'] && command !== 'run' && command !== 'rerun' ||
       values['with-deps'] && (command !== 'browser' || arg !== 'install')) throw new Error(localized(locale, 'This option is not supported for the command. See --help.', '이 명령에서 사용할 수 없는 옵션입니다. --help를 참고하세요.'));
     if (command === 'ui') {
       if (arg || second) throw new Error(localized(locale, 'The ui command does not accept positional arguments.', 'ui 명령에는 위치 인자를 사용할 수 없습니다.'));
@@ -400,8 +404,8 @@ export async function main(args: string[]): Promise<void> {
           ...(values.out === undefined ? {} : { out: values.out }),
         });
         console.log(localized(locale,
-          `Journey result: ${report.status}\nQA report: ${resolve(runDir, 'qa-report.md')}\nRun directory: ${runDir}`,
-          `여정 결과: ${report.status}\nQA 리포트: ${resolve(runDir, 'qa-report.md')}\n실행 폴더: ${runDir}`));
+          `Journey result: ${report.status}\nShareable report: ${resolve(runDir, 'qa-report.share.json')}\nRun directory: ${runDir}`,
+          `여정 결과: ${report.status}\n공유용 리포트: ${resolve(runDir, 'qa-report.share.json')}\n실행 폴더: ${runDir}`));
         if (report.status === 'blocked') {
           const optionalReason = report.phases.map((phase) => phase.error).find(isOptionalDependencyMessage);
           if (optionalReason) console.error(`Flow QA: ${safeText(localizeProductMessage(optionalReason, locale))}`);
@@ -464,12 +468,23 @@ export async function main(args: string[]): Promise<void> {
         throw error;
       }
       await executeRun({ workspace, suite, config, targetName: required(targetName, '--target', locale),
+        ...(values['failure-screenshots'] ? { failureScreenshots: true } : {}),
         ...(caseIds ? { caseIds } : {}) }, locale);
       return;
     }
     if (command === 'report') {
-      const { renderSavedMarkdown } = await import('./report.ts');
       const runDirectory = resolve(workspace, required(arg, localized(locale, 'Run directory', '실행 폴더'), locale));
+      if (!values.private) {
+        const { renderSharedReport, shareSavedReport } = await import('./privacy.ts');
+        let summary;
+        try { summary = shareSavedReport(JSON.parse(await readSafeFile(await realpath(runDirectory), 'qa-report.json', 80 * 1024 * 1024))); }
+        catch { /* Older Markdown-only records have no safe summary. */ }
+        console.log(summary ? renderSharedReport(summary, locale).trimEnd() : localized(locale,
+          'Saved report has no shareable summary. Use --private to read the local Markdown.',
+          '저장된 리포트에 공유용 요약이 없습니다. --private으로 로컬 Markdown을 읽을 수 있습니다.'));
+        return;
+      }
+      const { renderSavedMarkdown } = await import('./report.ts');
       let content = await readFile(resolve(runDirectory, 'qa-report.md'), 'utf8');
       try { content = renderSavedMarkdown(JSON.parse(await readFile(resolve(runDirectory, 'qa-report.json'), 'utf8')), content, locale); }
       catch { /* Preserve the saved Markdown when normalized JSON is absent or malformed. */ }
@@ -534,7 +549,9 @@ export async function main(args: string[]): Promise<void> {
         return;
       }
       await executeRun({ workspace: canonicalWorkspace, suite, config, targetName: prepared.targetName,
-        caseIds: prepared.caseIds, parentRunId: originalId }, locale, true);
+        caseIds: prepared.caseIds, parentRunId: originalId,
+        ...(values['failure-screenshots'] ? { failureScreenshots: true } : {}),
+      }, locale, true);
       return;
     }
     if (command === 'reruns') {

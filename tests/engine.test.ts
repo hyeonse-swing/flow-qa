@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import ts from 'typescript';
+import { assertFixtureTypechecks } from '../scripts/typecheck-fixture.ts';
 import { runSuite } from '../src/engine.ts';
 import { CaseSelectionError } from '../src/case-selection.ts';
 import type { Config, Suite } from '../src/schema.ts';
@@ -144,13 +144,18 @@ test('native config binds mobile engine and agent tools to the ready physical de
     abort.abort();
     return [{ platform: 'android', id: 'android:R58N123', name: 'Pixel 9', identifiers: { serial: 'R58N123' }, booted: true }];
   };
-  const result = await runSuite({ workspace, suite: suiteWithAgent, config: withAgent, targetName: 'phone', signal: abort.signal, listMobileDevices: inventory });
+  const blocked = await runSuite({ workspace, suite: suiteWithAgent, config: withAgent, targetName: 'phone', allowAgentPageData: false,
+    listMobileDevices: async () => { throw new Error('Blocked case should not inventory devices'); } });
+  assert.equal(blocked.report.status, 'blocked');
+  assert.match(blocked.report.cases[0]?.reason ?? '', /require permission to send test page data/);
+  const result = await runSuite({ workspace, suite: suiteWithAgent, config: withAgent, targetName: 'phone', signal: abort.signal, listMobileDevices: inventory, allowAgentPageData: true });
   assert.equal(result.report.status, 'interrupted');
   assert.equal(result.report.cases[0]?.attempts.length, 0);
   assert.equal(existsSync(path.join(result.runDir, 'e2e.stdout.log')), false);
   const source = readFileSync(path.join(result.runDir, 'e2e.config.ts'), 'utf8');
   assert.match(source, /import \{ mobile \} from/);
   assert.match(source, /import \{ mobileTools \} from/);
+  assert.match(source, /engine: withoutLocalScreenshots\(engine\)/);
   assert.match(source, /tools: mobileTools\(engine\)/);
   assert.match(source, /device: "Pixel 9"/);
   assert.match(source, /bundleId: "com\.example\.app"/);
@@ -161,17 +166,9 @@ test('native config binds mobile engine and agent tools to the ready physical de
     .replaceAll(import.meta.resolve('@e2e-dev/mobile/tools'), '@e2e-dev/mobile/tools')
     .replaceAll(import.meta.resolve('@e2e-dev/mobile'), '@e2e-dev/mobile')
     .replaceAll(import.meta.resolve('@ai-sdk/openai-compatible'), '@ai-sdk/openai-compatible')
+    .replaceAll(import.meta.resolve('../src/evidence-policy.ts'), '../src/evidence-policy.js')
     .replace(/};\s*$/, '} satisfies E2EConfig;')}`;
-  const fileName = path.resolve('tests/.generated-mobile-config.ts');
-  const compilerOptions: ts.CompilerOptions = { module: ts.ModuleKind.NodeNext, moduleResolution: ts.ModuleResolutionKind.NodeNext,
-    target: ts.ScriptTarget.ES2023, strict: true, skipLibCheck: true, noEmit: true, types: ['node'] };
-  const host = ts.createCompilerHost(compilerOptions);
-  const original = host.getSourceFile.bind(host);
-  host.getSourceFile = (name, languageVersion, onError, shouldCreateNewSourceFile) => path.resolve(name) === fileName
-    ? ts.createSourceFile(name, typed, languageVersion, true)
-    : original(name, languageVersion, onError, shouldCreateNewSourceFile);
-  const program = ts.createProgram([fileName], compilerOptions, host);
-  assert.deepEqual(ts.getPreEmitDiagnostics(program).map((diagnostic) => ts.flattenDiagnosticMessageText(diagnostic.messageText, '\n')), []);
+  assertFixtureTypechecks(typed);
 });
 
 test('missing simulator app blocks before native execution and reports installation recovery', async () => {

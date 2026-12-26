@@ -1382,6 +1382,10 @@ test('artifact route serves only report-approved local evidence with safe respon
     await writeFile(path.join(runDir, 'qa-report.json'), JSON.stringify(report));
     await writeFile(path.join(runDir, 'qa-report.md'), renderMarkdown(report));
     const route = `/api/artifact?runId=${runId}&caseId=${suite.cases[0]!.id}&attempt=0&artifact=0`;
+    const shared = await (await fetch(`${app.server.url}/api/report?runId=${runId}&view=share`)).json();
+    assert.equal(shared.report.schemaVersion, 'flow-qa/share-1');
+    assert.deepEqual(shared.report.cases[0].attempts, [{ number: 1, status: 'failed', steps: [] }]);
+    assert.doesNotMatch(JSON.stringify(shared), /127\.0\.0\.1|trace\.txt|private evidence|Test failed/);
     const inline = await fetch(`${app.server.url}${route}`);
     assert.equal(inline.status, 200);
     assert.equal(inline.headers.get('content-type'), 'text/plain; charset=utf-8');

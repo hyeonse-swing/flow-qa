@@ -8,6 +8,7 @@ import { selectCases } from './case-selection.ts';
 import { compileSuiteWithStepMap, type CompiledStepMap } from './compiler.ts';
 import type { CheckMobileApp, ListMobileDevices } from './mobile-runtime.ts';
 import { assertOptionalDependency, OptionalDependencyError, resolveOptionalPackage } from './optional-deps.ts';
+import { sharedReport } from './privacy.ts';
 import { failureReport, normalizeReport1, renderMarkdown, stoppedReport, type QAReport } from './report.ts';
 import { configSchema, suiteSchema, type Config, type Suite, type Target } from './schema.ts';
 import { reportTarget, targetKind, type ReportTarget } from './targets.ts';
@@ -22,6 +23,10 @@ export interface RunSuiteOptions {
   /** The verified run used to prepare this exact case selection. */
   parentRunId?: string;
   signal?: AbortSignal;
+  /** Keep private screenshots for test data whose visual contents have been reviewed. */
+  failureScreenshots?: boolean;
+  /** Allow an agent model to receive observations from the selected test surface. */
+  allowAgentPageData?: boolean;
   /** @internal Record attempt media for a local journey report. */
   recordVideo?: boolean;
   /** @internal Maximum wait for an assertion during a target handoff. */
@@ -81,9 +86,14 @@ function generatedConfig(suite: Suite, config: Config, options: RunSuiteOptions,
     fetch: (input, init) => fetch(input, { ...init, redirect: 'error' }),
     ${agent.apiKeyEnv ? `apiKey: process.env[${JSON.stringify(agent.apiKeyEnv)}],` : ''}
   }).chatModel(${JSON.stringify(agent.model)})${mobile ? ', tools: mobileTools(engine)' : ''} } }` : '';
+  const rawEngine = mobile ? iosSimulator ? 'targetEngine' : 'engine' : 'web()';
+  if (!options.failureScreenshots) {
+    lines.push(`import { withoutLocalScreenshots } from ${JSON.stringify(new URL(import.meta.url.endsWith('.ts') ? './evidence-policy.ts' : './evidence-policy.js', import.meta.url).href)};`);
+  }
+  const engine = options.failureScreenshots ? rawEngine : `withoutLocalScreenshots(${rawEngine})`;
   const targetConfig = mobile
-    ? `{ name: ${JSON.stringify(targetName)}, engine: ${iosSimulator ? 'targetEngine' : 'engine'}, app: { bundleId: ${JSON.stringify(target.bundleId)} } }`
-    : `{ name: ${JSON.stringify(targetName)}, engine: web(), app: { url: ${JSON.stringify(target.url)} } }`;
+    ? `{ name: ${JSON.stringify(targetName)}, engine: ${engine}, app: { bundleId: ${JSON.stringify(target.bundleId)} } }`
+    : `{ name: ${JSON.stringify(targetName)}, engine: ${engine}, app: { url: ${JSON.stringify(target.url)} } }`;
   lines.push(`export default {
   projectId: ${JSON.stringify(suite.id)},
   targets: [${targetConfig}],
@@ -161,12 +171,13 @@ async function runChild(cliPath: string, runDir: string, testFile: string, confi
   return { ...exit, ...(launchError ? { error: launchError } : {}), interrupted, timedOut };
 }
 
-function blockedCases(suite: Suite, config: Config): Map<string, string> {
+function blockedCases(suite: Suite, config: Config, allowAgentPageData: boolean): Map<string, string> {
   const blocked = new Map<string, string>();
   const missingAgent = config.agent === undefined || (config.agent.apiKeyEnv !== undefined && !process.env[config.agent.apiKeyEnv]);
   for (const testCase of suite.cases) {
     if (testCase.questions.length) blocked.set(testCase.id, `Unresolved questions: ${testCase.questions.join('; ')}`);
     else if (missingAgent && agentCase(testCase)) blocked.set(testCase.id, 'The agent model or its API key environment variable is missing, so this case was not run.');
+    else if (!allowAgentPageData && agentCase(testCase)) blocked.set(testCase.id, 'Agent cases require permission to send test page data to the configured model (FLOWQA_ALLOW_AGENT_PAGE_DATA=1).');
   }
   return blocked;
 }
@@ -187,6 +198,7 @@ export async function runSuite(options: RunSuiteOptions): Promise<RunSuiteResult
   if (options.parentRunId && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(options.parentRunId)) {
     throw new Error('Invalid parent run ID.');
   }
+  const allowAgentPageData = options.allowAgentPageData ?? process.env.FLOWQA_ALLOW_AGENT_PAGE_DATA === '1';
   let executionSuite = selected.suite;
   let selection = selected.selection;
   const workspace = await realpath(options.workspace);
@@ -225,7 +237,7 @@ export async function runSuite(options: RunSuiteOptions): Promise<RunSuiteResult
         if ((raw.platform === 'ios' || raw.platform === 'android') && typeof raw.bundleId === 'string') {
           target = { name: options.targetName, kind: 'mobile', platform: raw.platform, bundleId: raw.bundleId, device: '' };
         }
-        blocked = blockedCases(executionSuite, options.config);
+        blocked = blockedCases(executionSuite, options.config, allowAgentPageData);
         blockAll(executionSuite, 'A mobile target requires an explicit device.');
       }
     }
@@ -233,7 +245,7 @@ export async function runSuite(options: RunSuiteOptions): Promise<RunSuiteResult
     const selectedTarget = config.targets[options.targetName];
     if (!selectedTarget) throw new Error(`Target not found: ${options.targetName}`);
     target = reportTarget(options.targetName, selectedTarget);
-    blocked = blockedCases(executionSuite, config);
+    blocked = blockedCases(executionSuite, config, allowAgentPageData);
     if ((suite.platform ?? 'web') !== targetKind(selectedTarget)) blockAll(executionSuite, 'The suite platform does not match the selected target.');
     const runnable = executionSuite.cases.filter((testCase) => !blocked.has(testCase.id));
     let sdkDevice: string | undefined;
@@ -325,6 +337,7 @@ export async function runSuite(options: RunSuiteOptions): Promise<RunSuiteResult
     releaseMobileDevice?.();
   }
   await writeFile(path.join(runDir, 'qa-report.json'), `${JSON.stringify(report, null, 2)}\n`, { mode: 0o600 });
+  await writeFile(path.join(runDir, 'qa-report.share.json'), `${JSON.stringify(sharedReport(report), null, 2)}\n`, { mode: 0o600 });
   await writeFile(path.join(runDir, 'qa-report.md'), renderMarkdown(report), { mode: 0o600 });
   return { runDir, report };
 }

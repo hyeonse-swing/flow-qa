@@ -37,10 +37,15 @@ test('planner sends separate roles to the explicit endpoint and validates a suit
     const request = JSON.parse(String(init?.body));
     assert.deepEqual(request.messages.map((item: { role: string }) => item.role), ['system', 'user']);
     assert.match(request.messages[1].content, /A user opens the app/);
+    assert.match(request.messages[1].content, /\/orders\/:id/);
+    assert.doesNotMatch(request.messages[1].content, /qa-identity|010-4763-2001|order-837525|case-token|qa-private-host|named-customer|private-code/);
     assert.ok(init?.signal);
     return Response.json({ choices: [{ message: { content: JSON.stringify(suite) } }] });
   };
-  assert.deepEqual(await planFlow('A user opens the app', { baseURL: 'https://model.example/v1', model: 'test', apiKeyEnv: 'FLOW_QA_TEST_KEY' }), suite);
+  const flow = ['A user opens the app', 'Open `/orders/order-837525?token=case-token#item`',
+    'Open https://qa-private-host.test/users/', 'Email qa-identity@example.test or call 010-4763-2001',
+    'Customer ID: named-customer', '```json', '{\"value\":\"private-code\"}', '```'].join('\n');
+  assert.deepEqual(await planFlow(flow, { baseURL: 'https://model.example/v1', model: 'test', apiKeyEnv: 'FLOW_QA_TEST_KEY' }), suite);
 });
 
 test('planner rejects a redirected provider request without exposing a credential', async () => {

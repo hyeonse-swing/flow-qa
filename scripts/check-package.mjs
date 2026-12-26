@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
+import { assertFixtureTypechecks } from './typecheck-fixture.ts';
 
 const npmCLI = process.env.npm_execpath;
 assert.ok(npmCLI, 'Run via npm run check:package.');
@@ -24,4 +25,13 @@ const esmKeys = Object.keys(esmEntry).sort();
 const cjsKeys = Object.keys(cjsEntry).sort();
 assert.deepEqual(cjsKeys, esmKeys, 'CJS entry exports must match ESM entry exports.');
 assert.ok(esmKeys.length >= 43, `Expected at least 43 runtime exports, got ${esmKeys.length}.`);
+assertFixtureTypechecks(`
+  import flowQA = require('@ihyeon/flow-qa');
+  import type { QAReport, SuiteValidationResult } from '@ihyeon/flow-qa';
+  const result: SuiteValidationResult = flowQA.validateSuite({});
+  function acceptError(error: flowQA.SuiteSizeError): boolean {
+    return error instanceof flowQA.SuiteSizeError;
+  }
+  type Report = QAReport;
+`, 'consumer.cts');
 console.log(JSON.stringify({ name: pack.name, version: pack.version, files: files.length, bytes: pack.size, exports: esmKeys.length, bundled: pack.bundled, result: 'passed' }, null, 2));

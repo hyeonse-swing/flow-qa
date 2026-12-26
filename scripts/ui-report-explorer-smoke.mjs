@@ -173,10 +173,14 @@ try {
     assert.equal((await page.locator('body').textContent()).includes('clipboard-private-error-sentinel'), false);
   }
   const filteredJSON = JSON.parse(await download('#report-json'));
-  assert.deepEqual(filteredJSON, report, 'JSON exports the complete original report while filtered.');
+  assert.equal(filteredJSON.schemaVersion, 'flow-qa/share-1');
+  const caseOutcomes = value => value.cases.map(({ id, status }) => ({ id, status }));
+  assert.deepEqual(caseOutcomes(filteredJSON), caseOutcomes(report), 'The shareable report includes every case while filtered.');
+  assert.doesNotMatch(JSON.stringify(filteredJSON), /127\.0\.0\.1|Unique expectation|approved\.txt|Whole report warning/);
   assert.equal(await idList(report.runId), 'CASE-2\n', 'The TXT export applies both filters.');
   const markdown = await download('#report-md');
-  assert.equal(markdown, await readFile(path.join(reportDir, 'qa-report.md'), 'utf8'), 'Markdown exports the complete saved report while filtered.');
+  assert.match(markdown, /CASE-1[\s\S]+CASE-6/);
+  assert.doesNotMatch(markdown, /Unique expectation|approved\.txt|Whole report warning/);
   const evidenceLink = cases().locator('a[href*="/api/artifact"]').first();
   const evidenceURL = new URL(await evidenceLink.getAttribute('href'), ui.url);
   assert.equal(evidenceURL.searchParams.get('caseId'), 'CASE-2');
@@ -297,14 +301,15 @@ try {
   for (const index of [0, 2, 3, 4, 5, 6]) assert.equal(await cases().nth(index).locator('.case-attempt-time').count(), 0, `No misleading duration for edge fixture ${index}`);
   await sort('duration-desc');
   assert.deepEqual(await caseIds(), [7, 8, 9, 1, 10, 0, 2, 3, 4, 5, 6].map(index => `DURATION-${index}`), 'Valid totals sort descending, ties retain recorded order, and unknown totals follow valid zero.');
-  assert.deepEqual(JSON.parse(await download('#report-json')), durationEdges, 'Sorting never mutates the exported report.');
+  const durationSummary = JSON.parse(await download('#report-json'));
+  assert.deepEqual(caseOutcomes(durationSummary), caseOutcomes(durationEdges), 'Sorting keeps original export order.');
   await sort('attempts-desc');
   assert.deepEqual(await caseIds(), [2, 6, 1, 3, 4, 5, 7, 8, 9, 10, 0].map(index => `DURATION-${index}`), 'Attempt ordering uses only recorded counts, preserves ties, and does not depend on valid timing.');
   assert.equal(await idList(durationEdges.runId), (await caseIds()).join('\n') + '\n');
   await repeated.check();
   assert.deepEqual(await caseIds(), ['DURATION-2', 'DURATION-6'], 'Two recorded attempts qualify even with missing or overflowing timing.');
   await repeated.uncheck();
-  assert.deepEqual(JSON.parse(await download('#report-json')), durationEdges, 'Attempt sorting keeps all recorded statuses and original export order.');
+  assert.deepEqual(JSON.parse(await download('#report-json')), durationSummary, 'Attempt sorting keeps all recorded statuses and original export order.');
   await page.locator('#language-select').selectOption('ko');
   await page.setViewportSize({ width: 390, height: 844 });
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
@@ -322,7 +327,7 @@ try {
   await open(legacyIds.runId);
   assert.equal(await idsButton.isDisabled(), true, 'A multiline ID cannot be represented as one literal ID per line.');
   assert.equal(await page.locator('#report-case-ids-hint').isVisible(), true);
-  assert.deepEqual(JSON.parse(await download('#report-json')), legacyIds);
+  assert.deepEqual(JSON.parse(await download('#report-json')).cases.map(item => item.id), legacyIds.cases.map(() => '[redacted]'));
   await search('검토');
   assert.equal(await page.locator('#report-case-ids-hint').isHidden(), true);
   assert.equal(await idList(legacyIds.runId), '검토-α\n', 'Single-line legacy IDs are exported without changing Unicode.');

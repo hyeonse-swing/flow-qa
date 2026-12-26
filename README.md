@@ -118,10 +118,18 @@ The CLI equivalents are `plan flow.md --platform mobile --prompt-only` and `conn
 - Every case references requirement IDs and a runnable case needs an explicit assertion. The schema accepts a fixed vocabulary including `open`, `click`, `fill`, `act`, `assertVisible`, `assertText`, `assertUrl`, and `assertAgent`. It never executes arbitrary JavaScript or shell commands returned by a model.
 - Unresolved assumptions go into `questions` and block that case. `preconditions` are descriptive; Flow QA does not prepare accounts, inventory, or login state automatically.
 - Generated cases record a hash of their source flow. If the flow changes, validation, compilation, and execution stop until the cases are redesigned. Planning and execution are separate actions; editing inputs does not call a model.
-- Each run gets a fresh `.flowqa/runs/<run-id>/` directory with engine output and `qa-report.json`/`qa-report.md`. Reports distinguish passed, failed, passed after retry, blocked, error, and skipped cases. A failed assertion is an observation, not proof of a product defect.
+- Each run gets a fresh `.flowqa/runs/<run-id>/` directory with `qa-report.share.json` and private engine output (`qa-report.json`/`qa-report.md`). Reports distinguish passed, failed, passed after retry, blocked, error, and skipped cases. A failed assertion is an observation, not proof of a product defect.
 - Cancellation records an interrupted run. Canceling generation prevents a late response from changing the draft, but does not guarantee cancellation of a provider's processing or charges. The UI shows token use and estimated cost only when the engine supplies them; there is no overall cost cap.
 
-Reports and raw evidence can contain data from the tested app. `.flowqa/` is Git-ignored, but inspect files before sharing them. Redaction cannot be assumed to catch every personal detail. Session setup, automatic mobile SDK/device/app provisioning, scheduled CI runs, team permissions, and a shared server are outside the current scope.
+### Sharing, recordings, and model access
+
+Share `qa-report.share.json`, the default `flow-qa report <run-directory>` output, or the UI's shareable downloads. They keep authored IDs, outcomes, and step statuses. Use non-personal suite, target, and case IDs. `flow-qa report <run-directory> --private` opens local details. The private `suite.json` and `qa-report.json` pair is the input for Demo Video and saved-run tooling.
+
+Screenshots are disabled by default. Use `flow-qa run … --failure-screenshots` or `runSuite({ …, failureScreenshots: true })` for a reviewed test surface. The engine's masking covers recognized secure fields. Text such as names and addresses can still appear in screenshots, recorded video, or diagnostics. `journey --record` explicitly captures local clips and embeds them in the private `qa-report.json`. Use synthetic accounts and data and inspect all frames before sharing a video.
+
+Run directories under `.flowqa/runs/` and `.flowqa/journeys/`, and any journey `--out` directory you choose, can contain private snapshots, evidence, logs, and video. Keep them out of Git, shared CI artifacts, and cloud sync. Set your retention period and delete the entire run directory, copies, and backups after that period. Flow QA keeps local records until you delete them.
+
+A configured planner receives a reduced scenario prompt. It drops fenced code and common identifiers, removes link credentials and query/fragment values, and retains task wording. Review the prompt with `flow-qa plan … --prompt-only` and use synthetic data. Natural-language `act` and `assertAgent` can send test screen text or images to the configured model. Set `FLOWQA_ALLOW_AGENT_PAGE_DATA=1` for a reviewed test workspace or pass `allowAgentPageData: true` to `runSuite`. Confirm the provider's retention controls before allowing the call.
 
 ![QA report from three real passing cases](https://raw.githubusercontent.com/hyeonse-swing/flow-qa/main/docs/media/flow-qa-report.png)
 

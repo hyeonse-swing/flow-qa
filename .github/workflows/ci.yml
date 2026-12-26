@@ -29,13 +29,21 @@ jobs:
           - os: macos-latest
             node: 24.22.3
           - os: windows-latest
+            node: 22.22.3
+          - os: windows-latest
+            node: 24.8.0
+          - os: windows-latest
             node: 24.22.3
+          - os: windows-latest
+            node: 26.0.0
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Check tracked files for private data
+        run: node .github/privacy-guard.mjs
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.node }}
@@ -50,8 +58,7 @@ jobs:
         run: npm run qa -- browser install
       - run: npm run demo:smoke
       - run: npm run smoke:steps
-      - if: runner.os != 'Windows'
-        run: npm run smoke:ui
+      - run: npm run smoke:ui
       - run: npm run check:package
       - name: Verify package exports, types, and pnpm strict consumer
         if: runner.os == 'Linux' && matrix.node == '24.22.3'
