@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import path from 'node:path';
-import ts from 'typescript';
+import { assertFixtureTypechecks } from '../scripts/typecheck-fixture.ts';
 import { compileSuite, compileSuiteWithStepMap, expectedChecks, needsAgent } from '../src/compiler.ts';
 import type { Suite, Target } from '../src/schema.ts';
 
@@ -36,8 +35,7 @@ test('compiler emits fixed API calls with encoded literals and skips questions',
   assert.match(output, /expect\(browser\)\.toHaveURL\("\/done"\)/);
   assert.match(output, /test\.skip\("\[CASE-2\] Needs a known account", async \(\) => \{\}\);/);
   assert.doesNotMatch(output, /agent\.act\("Log in somehow"\)/);
-  const generated = ts.transpileModule(output, { fileName: 'generated.test.ts', reportDiagnostics: true });
-  assert.deepEqual(generated.diagnostics, []);
+  assertFixtureTypechecks(output);
 });
 
 test('compiler honors an explicit first open and detects only runnable agent steps', () => {
@@ -135,16 +133,7 @@ test('native compiler emits escaped mobile actions without a browser fixture and
   assert.match(output, /await screen\.swipe\(\{ direction: "up" \}\)/);
   assert.ok(output.includes(`screen.getByLabel(${JSON.stringify(hostile)}).fill(${JSON.stringify(hostile)})`));
   assert.ok(output.includes(`agent.act(${JSON.stringify(hostile)})`));
-  const fileName = path.resolve('tests/.generated-mobile-suite.ts');
-  const options: ts.CompilerOptions = { module: ts.ModuleKind.NodeNext, moduleResolution: ts.ModuleResolutionKind.NodeNext,
-    target: ts.ScriptTarget.ES2023, strict: true, skipLibCheck: true, noEmit: true, types: ['node'] };
-  const host = ts.createCompilerHost(options);
-  const original = host.getSourceFile.bind(host);
-  host.getSourceFile = (name, languageVersion, onError, shouldCreateNewSourceFile) => path.resolve(name) === fileName
-    ? ts.createSourceFile(name, output, languageVersion, true)
-    : original(name, languageVersion, onError, shouldCreateNewSourceFile);
-  const program = ts.createProgram([fileName], options, host);
-  assert.deepEqual(ts.getPreEmitDiagnostics(program).map((diagnostic) => ts.flattenDiagnosticMessageText(diagnostic.messageText, '\n')), []);
+  assertFixtureTypechecks(output);
 });
 
 test('native compiler launches the pinned app when the first step is not launchApp', () => {
@@ -171,14 +160,5 @@ test('Android Settings uses a verified foreground launch while other apps retain
   assert.match(compileSuite(native, { ...settings, bundleId: 'com.google.android.deskclock' }), /await app\.open\(\)/);
   assert.match(compileSuite(native, { ...settings, platform: 'ios' }), /await app\.open\(\)/);
 
-  const fileName = path.resolve('tests/.generated-settings-suite.ts');
-  const options: ts.CompilerOptions = { module: ts.ModuleKind.NodeNext, moduleResolution: ts.ModuleResolutionKind.NodeNext,
-    target: ts.ScriptTarget.ES2023, strict: true, skipLibCheck: true, noEmit: true, types: ['node'] };
-  const host = ts.createCompilerHost(options);
-  const original = host.getSourceFile.bind(host);
-  host.getSourceFile = (name, languageVersion, onError, shouldCreateNewSourceFile) => path.resolve(name) === fileName
-    ? ts.createSourceFile(name, output, languageVersion, true)
-    : original(name, languageVersion, onError, shouldCreateNewSourceFile);
-  const program = ts.createProgram([fileName], options, host);
-  assert.deepEqual(ts.getPreEmitDiagnostics(program).map((diagnostic) => ts.flattenDiagnosticMessageText(diagnostic.messageText, '\n')), []);
+  assertFixtureTypechecks(output);
 });

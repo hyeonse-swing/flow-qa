@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import ts from 'typescript';
+import { assertFixtureTypechecks } from '../scripts/typecheck-fixture.ts';
 import { runSuite } from '../src/engine.ts';
 import { CaseSelectionError } from '../src/case-selection.ts';
 import type { Config, Suite } from '../src/schema.ts';
@@ -168,16 +168,7 @@ test('native config binds mobile engine and agent tools to the ready physical de
     .replaceAll(import.meta.resolve('@ai-sdk/openai-compatible'), '@ai-sdk/openai-compatible')
     .replaceAll(import.meta.resolve('../src/evidence-policy.ts'), '../src/evidence-policy.js')
     .replace(/};\s*$/, '} satisfies E2EConfig;')}`;
-  const fileName = path.resolve('tests/.generated-mobile-config.ts');
-  const compilerOptions: ts.CompilerOptions = { module: ts.ModuleKind.NodeNext, moduleResolution: ts.ModuleResolutionKind.NodeNext,
-    target: ts.ScriptTarget.ES2023, strict: true, skipLibCheck: true, noEmit: true, types: ['node'] };
-  const host = ts.createCompilerHost(compilerOptions);
-  const original = host.getSourceFile.bind(host);
-  host.getSourceFile = (name, languageVersion, onError, shouldCreateNewSourceFile) => path.resolve(name) === fileName
-    ? ts.createSourceFile(name, typed, languageVersion, true)
-    : original(name, languageVersion, onError, shouldCreateNewSourceFile);
-  const program = ts.createProgram([fileName], compilerOptions, host);
-  assert.deepEqual(ts.getPreEmitDiagnostics(program).map((diagnostic) => ts.flattenDiagnosticMessageText(diagnostic.messageText, '\n')), []);
+  assertFixtureTypechecks(typed);
 });
 
 test('missing simulator app blocks before native execution and reports installation recovery', async () => {
