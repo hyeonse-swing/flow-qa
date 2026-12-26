@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
-import { chmod, link, lstat, mkdir, mkdtemp, open, readdir, readlink, realpath, rename, rm, stat, symlink, unlink, writeFile, readFile } from 'node:fs/promises';
+import fs, { chmod, link, lstat, mkdir, mkdtemp, open, readdir, readlink, realpath, rename, rm, stat, symlink, unlink, writeFile, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import type { Config } from '../src/schema.ts';
@@ -272,6 +272,51 @@ test('config save leaves a dangling link intact', async (t) => {
     await assert.rejects(writeConfig(dir, config), /symlink target does not exist/);
     assert.equal(await readlink(alias), initialLink);
     assert.deepEqual((await readdir(dir)).filter((name) => name.startsWith('.flowqa-config-')), []);
+  } finally { await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); }
+});
+
+test('config replacement retries a transient Windows lock without rewriting the temporary file', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'flow-qa-config-rename-'));
+  try {
+    await initWorkspace(dir);
+    const next = { ...await readConfig(dir), retries: 1 };
+    const originalRename = fs.rename;
+    const sources = new Set<Parameters<typeof originalRename>[0]>();
+    let attempts = 0;
+    t.mock.method(fs, 'rename', async (...args: Parameters<typeof originalRename>) => {
+      sources.add(args[0]);
+      if (++attempts === 1) throw Object.assign(new Error('sharing violation'), { code: 'EPERM' });
+      return originalRename(...args);
+    });
+    if (windows) {
+      await writeConfig(dir, next);
+      assert.deepEqual(await readConfig(dir), next);
+      assert.equal(attempts, 2);
+    } else {
+      await assert.rejects(writeConfig(dir, next), { code: 'EPERM' });
+      assert.equal(attempts, 1);
+    }
+    assert.equal(sources.size, 1);
+    assert.deepEqual((await readdir(dir)).filter(name => name.startsWith('.flowqa-config-')), []);
+  } finally { await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); }
+});
+
+test('persistent replacement failures preserve the original config and remove the temporary file', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'flow-qa-config-preserve-'));
+  try {
+    await initWorkspace(dir);
+    const before = await readConfig(dir);
+    const next = { ...before, retries: 1 };
+    for (const code of ['EBUSY', 'ENOSPC']) {
+      const error = Object.assign(new Error('replacement failed'), { code });
+      const stub = t.mock.method(fs, 'rename', async () => { throw error; });
+      try {
+        await assert.rejects(writeConfig(dir, next), (reason) => reason === error);
+        assert.equal(stub.mock.callCount(), windows && code === 'EBUSY' ? 6 : 1);
+        assert.deepEqual(await readConfig(dir), before);
+        assert.deepEqual((await readdir(dir)).filter(name => name.startsWith('.flowqa-config-')), []);
+      } finally { stub.mock.restore(); }
+    }
   } finally { await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); }
 });
 

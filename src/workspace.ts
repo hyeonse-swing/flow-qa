@@ -1,5 +1,5 @@
 import { constants } from 'node:fs';
-import { lstat, mkdir, open, readFile, realpath, rename, unlink, writeFile } from 'node:fs/promises';
+import fs, { lstat, mkdir, open, readFile, realpath, unlink, writeFile } from 'node:fs/promises';
 import { resolve, dirname } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -134,7 +134,19 @@ export async function writeConfig(workspace: string, config: Config): Promise<vo
       await handle.writeFile(content, 'utf8');
       await handle.sync();
     } finally { await handle.close(); }
-    await rename(temp, file);
+    // A Windows reader can briefly block replacement even while writers hold the lock.
+    // Retry the same synced file, never unlink the original or repeat the config update.
+    for (let attempt = 0; ; attempt++) {
+      try {
+        await fs.rename(temp, file);
+        break;
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        if (process.platform !== 'win32' || attempt >= 5 ||
+            (code !== 'EPERM' && code !== 'EBUSY' && code !== 'EACCES')) throw error;
+        await delay(10 * 2 ** attempt);
+      }
+    }
   } catch (error) {
     if (created) {
       try { await unlink(temp); }
