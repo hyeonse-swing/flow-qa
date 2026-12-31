@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-const { registryMetadata, registryVersion, registryConfirmed, registryConfirmedForCommit, releaseDecision, validateManifest, verifyPublishedRelease } = await import(new URL('../scripts/npm-release.mjs', import.meta.url).href);
+const { assertNoLocalHomePaths, registryMetadata, registryVersion, registryConfirmed, registryConfirmedForCommit, releaseDecision, validateManifest, verifyPublishedRelease } = await import(new URL('../scripts/npm-release.mjs', import.meta.url).href);
 
 const manifest = (version: string) => ({ name: '@ihyeon/flow-qa', version });
 const lock = (version: string) => ({ ...manifest(version), packages: { '': manifest(version) } });
@@ -155,4 +155,31 @@ test('verify of an existing version needs its exact source but need not be lates
     return { ok: true, status: 200, json: async () => metadata };
   }, async () => { throw new Error('unexpected retry'); }, () => 0);
   assert.equal(calls, 1);
+});
+
+test('registry privacy check accepts hosted paths and rejects private paths without echoing them', () => {
+  assert.doesNotThrow(() => assertNoLocalHomePaths({
+    _resolved: ['', 'home', 'runner', 'work', 'demo', 'demo', 'output', 'release.tgz'].join('/'),
+    dist: { tarball: 'https://registry.npmjs.org/example/-/example-0.1.0.tgz' },
+  }));
+  for (const [field, value] of [
+    ['_resolved', ['', 'Users', 'fixture', 'Documents', 'release.tgz'].join('/')],
+    ['_where', ['C:', 'Users', 'fixture', 'Desktop', 'release'].join('\\')],
+    ['_resolved', 'file:///home%2Ffixture%2Fproject%2Frelease.tgz'],
+  ] as const) {
+    assert.throws(() => assertNoLocalHomePaths({ [field]: value }), {
+      message: 'npm registry version metadata contains a local home path',
+    });
+  }
+});
+
+test('published verification rejects private metadata before confirming a matching commit', async () => {
+  const metadata = {
+    ...manifest('0.1.2'),
+    gitHead: publishingSha,
+    _resolved: ['', 'home', 'fixture', 'work', 'demo.tgz'].join('/'),
+  };
+  await assert.rejects(verifyPublishedRelease('0.1.2', publishingSha, true, async () => ({
+    ok: true, status: 200, json: async () => metadata,
+  })), { message: 'npm registry version metadata contains a local home path' });
 });

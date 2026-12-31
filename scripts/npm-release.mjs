@@ -63,6 +63,28 @@ export function registryConfirmedForCommit(version, metadata, latest, requireLat
   return registryConfirmed(version, metadata?.version, latest, requireLatest);
 }
 
+export function assertNoLocalHomePaths(metadata) {
+  const values = [metadata];
+  while (values.length > 0) {
+    const value = values.pop();
+    if (value && typeof value === 'object') {
+      for (const child of Object.values(value)) values.push(child);
+      continue;
+    }
+    if (typeof value !== 'string') continue;
+
+    let path = value.trim();
+    try { path = decodeURIComponent(path); } catch { /* check the original text */ }
+    path = path.replace(/^file:(?:\/\/localhost)?/i, '').replaceAll('\\', '/');
+    const isHomePath = /^(?:\/*[a-z]:)?\/+(?:(?:users|home)\/[^/]+|root)(?:\/|$)/i.test(path);
+    const isHostedCheckout = /^\/+(?:home|Users)\/runner\/work\/([^/]+)\/\1(?:\/|$)/.test(path)
+      && !path.split('/').includes('..');
+    if (isHomePath && !isHostedCheckout) {
+      throw new Error('npm registry version metadata contains a local home path');
+    }
+  }
+}
+
 export async function registryMetadata(suffix, allow404 = false, request = fetch) {
   const response = await request(`${REGISTRY}/${encodeURIComponent(suffix)}`, {
     headers: { accept: 'application/json' },
@@ -100,7 +122,10 @@ export async function verifyPublishedRelease(version, githubSha, requireLatest, 
   for (;;) {
     try {
       const published = await registryMetadata(version, true, request);
-      if (published) registryConfirmedForCommit(version, published, null, false, githubSha);
+      if (published) {
+        assertNoLocalHomePaths(published);
+        registryConfirmedForCommit(version, published, null, false, githubSha);
+      }
       const latest = requireLatest ? await registryVersion('latest', true, request) : null;
       if (registryConfirmedForCommit(version, published, latest, requireLatest, githubSha)) return;
       if (requireLatest && latest !== null && greater(latest, version)) {
